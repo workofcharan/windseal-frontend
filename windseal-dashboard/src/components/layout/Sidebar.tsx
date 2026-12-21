@@ -478,7 +478,7 @@ const SidebarLayout = () => {
   const isIconMode = state === 'collapsed' && !isMobile
 
   return (
-    <Sidebar collapsible='icon' variant='sidebar'>
+    <Sidebar collapsible='icon' variant='floating'>
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>

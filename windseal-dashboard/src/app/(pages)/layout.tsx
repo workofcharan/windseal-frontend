@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 // Component Imports
 import Footer from '@/components/layout/Footer'
 import Header from '@/components/layout/Header'
+import RouteProgress from '@/components/layout/RouteProgress'
 import Sidebar from '@/components/layout/Sidebar'
 import { SidebarInset } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
@@ -14,6 +15,7 @@ import { Toaster } from '@/components/ui/sonner'
 const PagesLayout = ({ children }: Readonly<{ children: ReactNode }>) => {
   return (
     <div className='flex h-full w-full min-w-0'>
+      <RouteProgress />
       <Suspense>
         <Sidebar />
       </Suspense>
