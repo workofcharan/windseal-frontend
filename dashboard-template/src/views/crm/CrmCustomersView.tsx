@@ -1,15 +1,15 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
-import { AlertCircleIcon, EyeIcon, PlusIcon, SearchIcon, UserCheckIcon, UsersIcon, WalletIcon } from 'lucide-react'
+import { EyeIcon, PlusIcon, SearchIcon, UserCheckIcon, UsersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { useWindsealSession } from '@/components/WindsealSessionProvider'
 import { CsvExportButton } from '@/components/shared/CsvExportButton'
 import { KpiCard } from '@/components/shared/KpiCard'
+import { OwnershipBadge } from '@/components/shared/OwnershipBanner'
 import { StatusBadge } from '@/components/shared/StatusBadge'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -24,195 +24,195 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import {
-  BRANCH_MAP,
-  BRANCHES,
-  type BranchSlug,
-  CUSTOMERS_SEED,
-  type CustomerRecord,
-  type CustomerStatus,
-  formatDate,
-  formatINR
-} from '@/data/windseal-data'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { type CustomerRow, type LeadRow, formatDate, shortBranchLabel, windsealApi } from '@/lib/windseal-api'
 
 export function CrmCustomersView() {
-  const [customers, setCustomers] = useState<CustomerRecord[]>(CUSTOMERS_SEED)
-  const [branchFilter, setBranchFilter] = useState<'all' | BranchSlug>('all')
-  const [statusFilter, setStatusFilter] = useState<'All' | CustomerStatus>('All')
+  const { branches, isEntityWritable } = useWindsealSession()
+  const customerWritable = isEntityWritable('Customer')
+  const [customers, setCustomers] = useState<CustomerRow[]>([])
+  const [leads, setLeads] = useState<LeadRow[]>([])
+  const [branchFilter, setBranchFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
-  const [selected, setSelected] = useState<CustomerRecord | null>(null)
-  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState<CustomerRow | null>(null)
+  const [openLead, setOpenLead] = useState(false)
+  const [openCust, setOpenCust] = useState(false)
 
-  const [name, setName] = useState('')
-  const [company, setCompany] = useState('')
-  const [email, setEmail] = useState('')
-  const [phone, setPhone] = useState('')
-  const [branch, setBranch] = useState<BranchSlug>('branch-1')
-  const [status, setStatus] = useState<CustomerStatus>('Customer')
+  const [leadName, setLeadName] = useState('')
+  const [leadCompany, setLeadCompany] = useState('')
+  const [leadEmail, setLeadEmail] = useState('')
+  const [leadPhone, setLeadPhone] = useState('')
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
+  const [custName, setCustName] = useState('')
+  const [custEmail, setCustEmail] = useState('')
+  const [custPhone, setCustPhone] = useState('')
+  const [custBranch, setCustBranch] = useState('')
 
-    return customers.filter(
-      c =>
-        (branchFilter === 'all' || c.branch === branchFilter) &&
-        (statusFilter === 'All' || c.status === statusFilter) &&
-        (!q ||
-          c.name.toLowerCase().includes(q) ||
-          c.company.toLowerCase().includes(q) ||
-          c.email.toLowerCase().includes(q) ||
-          c.owner.toLowerCase().includes(q))
-    )
-  }, [customers, branchFilter, statusFilter, search])
+  const loadData = useCallback(async () => {
+    try {
+      const [cRes, lRes] = await Promise.all([
+        windsealApi.listCustomers({
+          page: 1,
+          page_size: 100,
+          branch: branchFilter === 'all' ? undefined : branchFilter,
+          search: search || undefined
+        }),
+        windsealApi.listLeads({ page: 1, page_size: 100, search: search || undefined })
+      ])
 
-  const stats = useMemo(
-    () => ({
-      total: customers.length,
-      active: customers.filter(c => c.status === 'Customer').length,
-      outstanding: customers.reduce((a, c) => a + c.outstanding, 0),
-      overdue: customers.reduce((a, c) => a + c.overdue, 0)
-    }),
-    [customers]
-  )
+      setCustomers(cRes.data ?? [])
+      setLeads(lRes.data ?? [])
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load CRM records')
+    }
+  }, [branchFilter, search])
 
-  const handleAdd = (e: React.FormEvent) => {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadData()
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [loadData])
+
+  const handleCreateLead = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!name.trim() || !company.trim() || !email.trim()) {
-      toast.error('Please enter contact name, company, and email.')
+    if (!leadName.trim()) {
+      toast.error('Lead name is required.')
 
       return
     }
 
-    const next: CustomerRecord = {
-      id: `CUS-${Math.floor(500 + Math.random() * 499)}`,
-      branch,
-      name: name.trim(),
-      company: company.trim(),
-      email: email.trim(),
-      phone: phone.trim() || '9800000000',
-      owner: BRANCH_MAP[branch].manager,
-      status,
-      totalOrders: 0,
-      totalSales: 0,
-      outstanding: 0,
-      overdue: 0,
-      lastInvoiceDate: '2026-10-24'
+    try {
+      await windsealApi.createLead({
+        lead_name: leadName.trim(),
+        company_name: leadCompany.trim(),
+        email_id: leadEmail.trim(),
+        mobile_no: leadPhone.trim(),
+        source: 'Dashboard CRM'
+      })
+      toast.success(`Added lead ${leadName.trim()}`)
+      setLeadName('')
+      setLeadCompany('')
+      setLeadEmail('')
+      setLeadPhone('')
+      setOpenLead(false)
+      await loadData()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to create lead')
+    }
+  }
+
+  const handleCreateCustomer = async (e: React.FormEvent) => {
+    e.preventDefault()
+
+    if (!custName.trim()) {
+      toast.error('Customer name is required.')
+
+      return
     }
 
-    setCustomers(prev => [next, ...prev])
-    setName('')
-    setCompany('')
-    setEmail('')
-    setPhone('')
-    setOpen(false)
-    toast.success(`Added ${next.company} to CRM`)
+    try {
+      await windsealApi.upsertCustomer({
+        customer_name: custName.trim(),
+        email_id: custEmail.trim(),
+        mobile_no: custPhone.trim(),
+        ws_preferred_branch: custBranch || undefined
+      })
+      toast.success(`Saved customer ${custName.trim()}`)
+      setCustName('')
+      setCustEmail('')
+      setCustPhone('')
+      setOpenCust(false)
+      await loadData()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save customer')
+    }
   }
 
   return (
     <div className='flex flex-col gap-6'>
       <div className='flex flex-wrap items-end justify-between gap-4'>
         <div className='flex flex-col gap-1'>
-          <Badge variant='secondary' className='w-fit'>
-            CRM
-          </Badge>
-          <h1 className='text-foreground text-2xl font-semibold tracking-tight'>Customers</h1>
-          <p className='text-muted-foreground text-sm'>
-            Unified customer directory across all 4 Windseal branches.
-          </p>
+          <div className='flex items-center gap-2'>
+            <h1 className='text-foreground text-2xl font-semibold tracking-tight'>Customers &amp; Leads</h1>
+            <OwnershipBadge entityType='Customer' />
+          </div>
+          <p className='text-muted-foreground text-sm'>ERPNext B2B fabricators, dealers, distributors, and CRM enquiries.</p>
         </div>
 
         <div className='flex flex-wrap items-center gap-2'>
           <CsvExportButton
-            filename='windseal-crm-customers.csv'
-            headers={['ID', 'Name', 'Company', 'Branch', 'Email', 'Phone', 'Owner', 'Status', 'Total Sales', 'Outstanding', 'Overdue']}
-            rows={filtered.map(c => [
-              c.id,
-              c.name,
-              c.company,
-              BRANCH_MAP[c.branch].city,
-              c.email,
-              c.phone,
-              c.owner,
-              c.status,
-              c.totalSales,
-              c.outstanding,
-              c.overdue
+            filename='windseal-customers.csv'
+            headers={['Customer', 'Group', 'Territory', 'Branch', 'Tier', 'Email', 'Phone']}
+            rows={customers.map(c => [
+              c.customer_name,
+              c.customer_group,
+              c.territory,
+              shortBranchLabel(c.ws_preferred_branch),
+              c.ws_credit_tier || 'Standard',
+              c.email_id || '',
+              c.mobile_no || ''
             ])}
           />
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger render={<Button />}>
+
+          <Dialog open={openLead} onOpenChange={setOpenLead}>
+            <DialogTrigger render={<Button variant='outline' />}>
+              <PlusIcon data-icon='inline-start' />
+              Add Lead
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>New CRM Lead</DialogTitle>
+                <DialogDescription>Always writable in ERPNext and triggers n8n lead alerts.</DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleCreateLead} className='flex flex-col gap-4'>
+                <FieldGroup>
+                  <Field><FieldLabel>Contact Name</FieldLabel><Input value={leadName} onChange={e => setLeadName(e.target.value)} /></Field>
+                  <Field><FieldLabel>Company</FieldLabel><Input value={leadCompany} onChange={e => setLeadCompany(e.target.value)} /></Field>
+                  <Field><FieldLabel>Email</FieldLabel><Input value={leadEmail} onChange={e => setLeadEmail(e.target.value)} /></Field>
+                  <Field><FieldLabel>Phone</FieldLabel><Input value={leadPhone} onChange={e => setLeadPhone(e.target.value)} /></Field>
+                </FieldGroup>
+                <DialogFooter>
+                  <Button type='button' variant='outline' onClick={() => setOpenLead(false)}>Cancel</Button>
+                  <Button type='submit'>Create Lead</Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={openCust} onOpenChange={setOpenCust}>
+            <DialogTrigger render={<Button disabled={!customerWritable} />}>
               <PlusIcon data-icon='inline-start' />
               Add Customer
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Add CRM Customer</DialogTitle>
-                <DialogDescription>Create a centralized customer record assigned to a branch.</DialogDescription>
+                <DialogTitle>Add Customer</DialogTitle>
+                <DialogDescription>Requires ERPNext ownership on Customer.</DialogDescription>
               </DialogHeader>
-              <form onSubmit={handleAdd} className='flex flex-col gap-4'>
+              <form onSubmit={handleCreateCustomer} className='flex flex-col gap-4'>
                 <FieldGroup>
+                  <Field><FieldLabel>Customer Name</FieldLabel><Input value={custName} onChange={e => setCustName(e.target.value)} /></Field>
+                  <Field><FieldLabel>Email</FieldLabel><Input value={custEmail} onChange={e => setCustEmail(e.target.value)} /></Field>
+                  <Field><FieldLabel>Phone</FieldLabel><Input value={custPhone} onChange={e => setCustPhone(e.target.value)} /></Field>
                   <Field>
-                    <FieldLabel htmlFor='crm-company'>Company</FieldLabel>
-                    <Input id='crm-company' value={company} onChange={e => setCompany(e.target.value)} placeholder='Company name' required />
+                    <FieldLabel>Preferred Branch</FieldLabel>
+                    <Select value={custBranch} onValueChange={v => v && setCustBranch(v)}>
+                      <SelectTrigger className='w-full'><SelectValue placeholder='Select branch' /></SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {branches.map(b => <SelectItem key={b.name} value={b.name}>{b.warehouse_name}</SelectItem>)}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                   </Field>
-                  <div className='grid grid-cols-2 gap-3'>
-                    <Field>
-                      <FieldLabel htmlFor='crm-name'>Contact Name</FieldLabel>
-                      <Input id='crm-name' value={name} onChange={e => setName(e.target.value)} placeholder='Full name' required />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor='crm-phone'>Phone</FieldLabel>
-                      <Input id='crm-phone' value={phone} onChange={e => setPhone(e.target.value)} placeholder='9876543210' />
-                    </Field>
-                  </div>
-                  <Field>
-                    <FieldLabel htmlFor='crm-email'>Email</FieldLabel>
-                    <Input id='crm-email' type='email' value={email} onChange={e => setEmail(e.target.value)} placeholder='contact@company.com' required />
-                  </Field>
-                  <div className='grid grid-cols-2 gap-3'>
-                    <Field>
-                      <FieldLabel>Branch</FieldLabel>
-                      <Select value={branch} onValueChange={v => v && setBranch(v as BranchSlug)}>
-                        <SelectTrigger className='w-full'>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {BRANCHES.map(b => (
-                              <SelectItem key={b.slug} value={b.slug}>
-                                {b.label} ({b.city})
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field>
-                      <FieldLabel>Status</FieldLabel>
-                      <Select value={status} onValueChange={v => v && setStatus(v as CustomerStatus)}>
-                        <SelectTrigger className='w-full'>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectItem value='Customer'>Customer</SelectItem>
-                            <SelectItem value='Qualified'>Qualified</SelectItem>
-                            <SelectItem value='Prospect'>Prospect</SelectItem>
-                            <SelectItem value='Inactive'>Inactive</SelectItem>
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                  </div>
                 </FieldGroup>
                 <DialogFooter>
-                  <Button type='button' variant='outline' onClick={() => setOpen(false)}>
-                    Cancel
-                  </Button>
+                  <Button type='button' variant='outline' onClick={() => setOpenCust(false)}>Cancel</Button>
                   <Button type='submit'>Save Customer</Button>
                 </DialogFooter>
               </form>
@@ -221,173 +221,108 @@ export function CrmCustomersView() {
         </div>
       </div>
 
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-        <KpiCard icon={<UsersIcon className='size-4' />} title='Total Customers' value={String(stats.total)} toneClassName='bg-chart-1/12 text-chart-1' />
-        <KpiCard icon={<UserCheckIcon className='size-4' />} title='Active Customers' value={String(stats.active)} toneClassName='bg-chart-2/12 text-chart-2' />
-        <KpiCard icon={<WalletIcon className='size-4' />} title='Total Outstanding' value={formatINR(stats.outstanding)} toneClassName='bg-chart-4/12 text-chart-4' />
-        <KpiCard icon={<AlertCircleIcon className='size-4' />} title='Overdue Balance' value={formatINR(stats.overdue)} toneClassName='bg-destructive/12 text-destructive' />
+      <div className='grid gap-4 sm:grid-cols-2'>
+        <KpiCard icon={<UsersIcon className='size-4' />} title='Customers' value={String(customers.length)} />
+        <KpiCard icon={<UserCheckIcon className='size-4' />} title='Active CRM Leads' value={String(leads.length)} />
       </div>
 
-      <div className='flex flex-wrap items-center gap-2'>
-        <div className='relative'>
-          <SearchIcon className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
-          <Input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder='Search name, company, owner...'
-            className='bg-card w-64 pl-8'
-          />
+      <Card className='p-4'>
+        <div className='mb-4 flex flex-wrap items-center gap-3'>
+          <div className='relative w-64'>
+            <SearchIcon className='text-muted-foreground absolute top-2.5 left-2.5 size-4' />
+            <Input value={search} onChange={e => setSearch(e.target.value)} placeholder='Search...' className='pl-8' />
+          </div>
+          <Select value={branchFilter} onValueChange={v => v && setBranchFilter(v)}>
+            <SelectTrigger className='w-56'><SelectValue placeholder='All Branches' /></SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value='all'>All Branches</SelectItem>
+                {branches.map(b => <SelectItem key={b.name} value={b.name}>{b.warehouse_name}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
-        <Select value={branchFilter} onValueChange={v => v && setBranchFilter(v as 'all' | BranchSlug)}>
-          <SelectTrigger className='bg-card w-44'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value='all'>All Branches</SelectItem>
-              {BRANCHES.map(b => (
-                <SelectItem key={b.slug} value={b.slug}>
-                  {b.label} ({b.city})
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <Select value={statusFilter} onValueChange={v => v && setStatusFilter(v as 'All' | CustomerStatus)}>
-          <SelectTrigger className='bg-card w-40'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value='All'>All Statuses</SelectItem>
-              <SelectItem value='Customer'>Customer</SelectItem>
-              <SelectItem value='Qualified'>Qualified</SelectItem>
-              <SelectItem value='Prospect'>Prospect</SelectItem>
-              <SelectItem value='Inactive'>Inactive</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </div>
 
-      <Card className='py-0'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className='pl-6'>Customer</TableHead>
-              <TableHead>Company</TableHead>
-              <TableHead>Branch</TableHead>
-              <TableHead>Owner</TableHead>
-              <TableHead className='text-right'>Total Sales</TableHead>
-              <TableHead className='text-right'>Outstanding</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className='pr-6 text-right'>Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filtered.length ? (
-              filtered.map(c => (
-                <TableRow key={c.id}>
-                  <TableCell className='pl-6'>
-                    <div className='flex items-center gap-3'>
-                      <Avatar className='size-8'>
-                        <AvatarFallback className='bg-primary/10 text-primary text-xs font-semibold'>
-                          {c.name
-                            .split(' ')
-                            .map(p => p[0])
-                            .join('')
-                            .slice(0, 2)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className='flex flex-col'>
-                        <span className='font-medium'>{c.name}</span>
-                        <span className='text-muted-foreground text-xs'>{c.email}</span>
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell>{c.company}</TableCell>
-                  <TableCell>{BRANCH_MAP[c.branch].city}</TableCell>
-                  <TableCell>{c.owner}</TableCell>
-                  <TableCell className='text-right font-medium tabular-nums'>{formatINR(c.totalSales)}</TableCell>
-                  <TableCell className='text-right tabular-nums'>{formatINR(c.outstanding)}</TableCell>
-                  <TableCell>
-                    <StatusBadge value={c.status} />
-                  </TableCell>
-                  <TableCell className='pr-6 text-right'>
-                    <Button variant='ghost' size='icon-sm' aria-label='View customer' onClick={() => setSelected(c)}>
-                      <EyeIcon />
-                    </Button>
-                  </TableCell>
+        <Tabs defaultValue='customers'>
+          <TabsList className='mb-4 w-fit'>
+            <TabsTrigger value='customers'>Customers ({customers.length})</TabsTrigger>
+            <TabsTrigger value='leads'>Leads ({leads.length})</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value='customers'>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Customer</TableHead>
+                  <TableHead>Segment</TableHead>
+                  <TableHead>Branch</TableHead>
+                  <TableHead>Tier</TableHead>
+                  <TableHead>Sync</TableHead>
+                  <TableHead className='text-right'>View</TableHead>
                 </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={8} className='text-muted-foreground h-24 text-center'>
-                  No matching customers found.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+              </TableHeader>
+              <TableBody>
+                {customers.map(c => (
+                  <TableRow key={c.name}>
+                    <TableCell className='font-medium'>{c.customer_name}</TableCell>
+                    <TableCell>{c.customer_group}</TableCell>
+                    <TableCell>{shortBranchLabel(c.ws_preferred_branch)}</TableCell>
+                    <TableCell>{c.ws_credit_tier || 'Standard'}</TableCell>
+                    <TableCell><StatusBadge value={c.sync_state || 'Synced'} /></TableCell>
+                    <TableCell className='text-right'>
+                      <Button variant='ghost' size='icon-sm' aria-label='View customer' onClick={() => setSelected(c)}>
+                        <EyeIcon className='size-4' />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TabsContent>
+
+          <TabsContent value='leads'>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Lead</TableHead>
+                  <TableHead>Company</TableHead>
+                  <TableHead>Phone</TableHead>
+                  <TableHead>Source</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Updated</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {leads.map(l => (
+                  <TableRow key={l.name}>
+                    <TableCell className='font-medium'>{l.lead_name}</TableCell>
+                    <TableCell>{l.company_name || '—'}</TableCell>
+                    <TableCell>{l.mobile_no || '—'}</TableCell>
+                    <TableCell>{l.utm_source || l.source || '—'}</TableCell>
+                    <TableCell><StatusBadge value={l.status} /></TableCell>
+                    <TableCell>{formatDate(l.modified)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TabsContent>
+        </Tabs>
       </Card>
 
-      <Sheet open={!!selected} onOpenChange={v => !v && setSelected(null)}>
+      <Sheet open={Boolean(selected)} onOpenChange={v => !v && setSelected(null)}>
         <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{selected?.customer_name}</SheetTitle>
+            <SheetDescription>{selected?.customer_group} · {selected?.territory}</SheetDescription>
+          </SheetHeader>
           {selected && (
-            <>
-              <SheetHeader>
-                <SheetTitle>{selected.company}</SheetTitle>
-                <SheetDescription>
-                  {selected.id} · {BRANCH_MAP[selected.branch].label} ({BRANCH_MAP[selected.branch].city})
-                </SheetDescription>
-              </SheetHeader>
-              <div className='flex flex-col gap-4 px-4'>
-                <div className='flex items-center justify-between'>
-                  <span className='text-muted-foreground text-sm'>Status</span>
-                  <StatusBadge value={selected.status} />
-                </div>
-                <Separator />
-                <div className='grid grid-cols-2 gap-3 text-sm'>
-                  <div className='bg-muted/50 flex flex-col gap-1 rounded-md p-3'>
-                    <span className='text-muted-foreground text-xs'>Total Sales</span>
-                    <span className='font-semibold tabular-nums'>{formatINR(selected.totalSales)}</span>
-                  </div>
-                  <div className='bg-muted/50 flex flex-col gap-1 rounded-md p-3'>
-                    <span className='text-muted-foreground text-xs'>Outstanding</span>
-                    <span className='font-semibold tabular-nums'>{formatINR(selected.outstanding)}</span>
-                  </div>
-                </div>
-                <div className='flex flex-col gap-2.5 text-sm'>
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Contact</span>
-                    <span className='font-medium'>{selected.name}</span>
-                  </div>
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Email</span>
-                    <span className='font-medium'>{selected.email}</span>
-                  </div>
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Phone</span>
-                    <span className='font-medium tabular-nums'>{selected.phone}</span>
-                  </div>
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Owner</span>
-                    <span className='font-medium'>{selected.owner}</span>
-                  </div>
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Orders</span>
-                    <span className='font-medium tabular-nums'>{selected.totalOrders}</span>
-                  </div>
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Overdue</span>
-                    <span className='font-medium tabular-nums'>{formatINR(selected.overdue)}</span>
-                  </div>
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Last Invoice</span>
-                    <span className='font-medium'>{formatDate(selected.lastInvoiceDate)}</span>
-                  </div>
-                </div>
-              </div>
-            </>
+            <div className='mt-6 space-y-3 text-sm'>
+              <div className='flex justify-between'><span className='text-muted-foreground'>Branch</span><span>{shortBranchLabel(selected.ws_preferred_branch)}</span></div>
+              <div className='flex justify-between'><span className='text-muted-foreground'>GSTIN</span><span>{selected.gstin || '—'}</span></div>
+              <div className='flex justify-between'><span className='text-muted-foreground'>Email</span><span>{selected.email_id || '—'}</span></div>
+              <div className='flex justify-between'><span className='text-muted-foreground'>Phone</span><span>{selected.mobile_no || '—'}</span></div>
+              <div className='flex justify-between'><span className='text-muted-foreground'>Credit Tier</span><span>{selected.ws_credit_tier || 'Standard'}</span></div>
+            </div>
           )}
         </SheetContent>
       </Sheet>

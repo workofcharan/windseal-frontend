@@ -8,9 +8,11 @@ import type { FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 
 // Third-party Imports
-import { EyeIcon, EyeOffIcon, InfoIcon, LayoutDashboardIcon, Loader2Icon } from 'lucide-react'
+import { AlertCircleIcon, EyeIcon, EyeOffIcon, InfoIcon, LayoutDashboardIcon, Loader2Icon } from 'lucide-react'
+import { toast } from 'sonner'
 
 // Component Imports
+import { useWindsealSession } from '@/components/WindsealSessionProvider'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSeparator } from '@/components/ui/field'
@@ -19,14 +21,23 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 
 // Util Imports
 import { cn } from '@/lib/utils'
+import { ApiError, windsealApi } from '@/lib/windseal-api'
 
 type LoginErrors = {
   email?: string
   password?: string
+  form?: string
 }
+
+const DEMO_USERS = [
+  { label: 'Admin', email: 'admin@windseal.local' },
+  { label: 'Sales', email: 'sales@windseal.local' },
+  { label: 'Accounts', email: 'accounts@windseal.local' }
+] as const
 
 export function LoginForm({ className, ...props }: React.ComponentProps<'form'>) {
   const router = useRouter()
+  const { refreshSession } = useWindsealSession()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -34,16 +45,36 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errors, setErrors] = useState<LoginErrors>({})
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const performLogin = async (usr: string, pwd: string) => {
+    setIsSubmitting(true)
+    setErrors({})
+
+    try {
+      const session = await windsealApi.login(usr, pwd)
+
+      await refreshSession()
+      toast.success(`Signed in as ${session.full_name || session.user}`)
+      router.replace('/dashboard')
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to sign in. Verify your credentials and ensure the Windseal ERPNext server is running.'
+
+      setErrors({ form: message })
+      toast.error(message)
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
     const nextErrors: LoginErrors = {}
     const trimmedEmail = email.trim()
 
     if (!trimmedEmail) {
-      nextErrors.email = 'Please enter your work email.'
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextErrors.email = 'Please enter a valid email address.'
+      nextErrors.email = 'Please enter your work email or username.'
     }
 
     if (!password) {
@@ -56,13 +87,22 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
       return
     }
 
-    setIsSubmitting(true)
-    router.push('/dashboard')
+    await performLogin(trimmedEmail, password)
   }
 
-  const handleDemoAccess = () => {
-    setIsSubmitting(true)
-    router.push('/dashboard')
+  const handleDemoAccess = async () => {
+    const demoEmail = 'admin@windseal.local'
+    const demoPassword = 'windseal-demo'
+
+    setEmail(demoEmail)
+    setPassword(demoPassword)
+    await performLogin(demoEmail, demoPassword)
+  }
+
+  const applyDemoCredential = (demoEmail: string) => {
+    setEmail(demoEmail)
+    setPassword('windseal-demo')
+    setErrors({})
   }
 
   return (
@@ -75,6 +115,13 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
           </p>
         </div>
 
+        {errors.form && (
+          <Alert variant='destructive'>
+            <AlertCircleIcon />
+            <AlertDescription>{errors.form}</AlertDescription>
+          </Alert>
+        )}
+
         <Field data-invalid={Boolean(errors.email) || undefined}>
           <FieldLabel htmlFor='email'>Email</FieldLabel>
           <Input
@@ -82,13 +129,13 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
             name='email'
             type='email'
             autoComplete='email'
-            placeholder='name@windseal.com'
+            placeholder='admin@windseal.local'
             value={email}
             onChange={event => {
               setEmail(event.target.value)
 
-              if (errors.email) {
-                setErrors(prev => ({ ...prev, email: undefined }))
+              if (errors.email || errors.form) {
+                setErrors(prev => ({ ...prev, email: undefined, form: undefined }))
               }
             }}
             aria-invalid={Boolean(errors.email) || undefined}
@@ -120,8 +167,8 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
               onChange={event => {
                 setPassword(event.target.value)
 
-                if (errors.password) {
-                  setErrors(prev => ({ ...prev, password: undefined }))
+                if (errors.password || errors.form) {
+                  setErrors(prev => ({ ...prev, password: undefined, form: undefined }))
                 }
               }}
               aria-invalid={Boolean(errors.password) || undefined}
@@ -147,7 +194,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
             <InfoIcon />
             <AlertDescription>
               Password resets are managed by your branch administrator. Contact{' '}
-              <span className='text-foreground font-medium'>admin@windseal.com</span> for assistance.
+              <span className='text-foreground font-medium'>admin@windseal.local</span> for assistance.
             </AlertDescription>
           </Alert>
         )}
@@ -161,13 +208,28 @@ export function LoginForm({ className, ...props }: React.ComponentProps<'form'>)
 
         <FieldSeparator>Or continue with</FieldSeparator>
 
-        <Field>
+        <Field className='gap-3'>
           <Button variant='outline' size='lg' type='button' onClick={handleDemoAccess} disabled={isSubmitting}>
             <LayoutDashboardIcon data-icon='inline-start' />
             Continue to demo workspace
           </Button>
+          <div className='flex flex-wrap items-center justify-center gap-1.5'>
+            {DEMO_USERS.map(user => (
+              <Button
+                key={user.email}
+                type='button'
+                variant='ghost'
+                size='sm'
+                className='text-muted-foreground h-7 px-2.5 text-xs'
+                disabled={isSubmitting}
+                onClick={() => applyDemoCredential(user.email)}
+              >
+                Fill {user.label}
+              </Button>
+            ))}
+          </div>
           <FieldDescription className='text-center'>
-            Need workspace access? Contact your{' '}
+            Demo credentials use password <span className='text-foreground font-mono'>windseal-demo</span> ·{' '}
             <button
               type='button'
               onClick={() => setShowResetHelp(true)}

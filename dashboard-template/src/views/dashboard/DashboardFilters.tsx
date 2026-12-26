@@ -7,16 +7,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { BRANCHES, type BranchSlug } from '@/data/windseal-data'
 import {
+  type BranchSlug,
   DATE_PRESET_OPTIONS,
   type DatePreset,
   type DateRange,
   formatDisplayDate,
   formatRangeLabel
 } from '@/lib/analytics'
+import { type WindsealBranch } from '@/lib/windseal-api'
 
 type DashboardFiltersProps = {
+  branches: WindsealBranch[]
   branchFilter: 'all' | BranchSlug
   onBranchChange: (branch: 'all' | BranchSlug) => void
   datePreset: DatePreset
@@ -32,16 +34,12 @@ type DashboardFiltersProps = {
   onReset: () => void
 }
 
-const BRANCH_ITEMS: Record<string, string> = {
-  all: 'All Branches',
-  ...Object.fromEntries(BRANCHES.map(b => [b.slug, `${b.label} (${b.city})`]))
-}
-
 const DATE_PRESET_ITEMS: Record<string, string> = Object.fromEntries(
   DATE_PRESET_OPTIONS.map(opt => [opt.value, opt.label])
 )
 
 export function DashboardFilters({
+  branches,
   branchFilter,
   onBranchChange,
   datePreset,
@@ -56,6 +54,11 @@ export function DashboardFilters({
   hasActiveFilters,
   onReset
 }: DashboardFiltersProps) {
+  const branchItems: Record<string, string> = {
+    all: 'All Branches',
+    ...Object.fromEntries(branches.map(b => [b.slug, `${b.warehouse_name} (${b.city || b.warehouse_name})`]))
+  }
+
   return (
     <div className='flex flex-col gap-3'>
       <div className='flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between'>
@@ -83,7 +86,7 @@ export function DashboardFilters({
               Filter by branch
             </Label>
             <Select
-              items={BRANCH_ITEMS}
+              items={branchItems}
               value={branchFilter}
               onValueChange={v => v && onBranchChange(v as 'all' | BranchSlug)}
             >
@@ -93,9 +96,9 @@ export function DashboardFilters({
               <SelectContent>
                 <SelectGroup>
                   <SelectItem value='all'>All Branches</SelectItem>
-                  {BRANCHES.map(b => (
+                  {branches.map(b => (
                     <SelectItem key={b.slug} value={b.slug}>
-                      {b.label} ({b.city})
+                      {b.warehouse_name} ({b.city || b.warehouse_name})
                     </SelectItem>
                   ))}
                 </SelectGroup>

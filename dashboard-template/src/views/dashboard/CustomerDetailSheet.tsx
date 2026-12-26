@@ -9,9 +9,9 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { BRANCH_MAP, formatINR } from '@/data/windseal-data'
 import { type CustomerSummaryRow, formatDisplayDate } from '@/lib/analytics'
 import { cn } from '@/lib/utils'
+import { formatINR } from '@/lib/windseal-api'
 
 type CustomerDetailSheetProps = {
   customer: CustomerSummaryRow | null
@@ -34,7 +34,7 @@ export function CustomerDetailSheet({ customer, onClose, periodLabel }: Customer
               </div>
               <SheetTitle className='text-xl font-semibold'>{customer.customer}</SheetTitle>
               <SheetDescription>
-                {BRANCH_MAP[customer.branch].label} ({customer.branchCity}) · Period: {periodLabel}
+                {customer.branchLabel} ({customer.branchCity}) · Period: {periodLabel}
               </SheetDescription>
             </SheetHeader>
 

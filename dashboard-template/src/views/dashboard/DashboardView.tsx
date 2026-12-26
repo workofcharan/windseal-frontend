@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import {
   AlertCircleIcon,
@@ -13,14 +13,18 @@ import {
 import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from 'recharts'
 
 import { KpiCard } from '@/components/shared/KpiCard'
+import { useWindsealSession } from '@/components/WindsealSessionProvider'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
-import { type BranchSlug, CUSTOMERS_SEED, SALES_SEED, formatINR } from '@/data/windseal-data'
 import {
   type AgeingBucket,
+  type BranchSlug,
+  type CustomerRecord,
   type CustomerSummaryRow,
   type DatePreset,
+  type SaleRecord,
+  type SaleStatus,
   type TrendPoint,
   buildCustomerSummaries,
   computeAgeingBreakdown,
@@ -33,11 +37,20 @@ import {
   formatINRCompact,
   formatPercent,
   formatRangeLabel,
+  getAgeingBucket,
   getPresetRange,
   getQualifyingSales,
   getReferenceDate,
+  getTodayLocalIso,
   validateDateRange
 } from '@/lib/analytics'
+import {
+  type CustomerRow,
+  type SalesInvoiceRow,
+  type WindsealBranch,
+  formatINR,
+  windsealApi
+} from '@/lib/windseal-api'
 
 import { AgeingAnalyticsCard } from './AgeingAnalyticsCard'
 import { BranchSalesCard } from './BranchSalesCard'
@@ -52,18 +65,136 @@ const trendChartConfig = {
   }
 } satisfies ChartConfig
 
+function matchBranchSlug(
+  rawBranch: string | undefined,
+  branches: WindsealBranch[],
+  fallbackBranch?: string
+): BranchSlug {
+  const candidates = [rawBranch, fallbackBranch].filter((v): v is string => Boolean(v && v.trim()))
+
+  for (const candidate of candidates) {
+    const found = branches.find(b => b.slug === candidate || b.name === candidate || b.warehouse_name === candidate)
+
+    if (found) return found.slug
+  }
+
+  return branches[0]?.slug ?? 'unassigned'
+}
+
+function mapInvoiceStatus(inv: SalesInvoiceRow, todayIso: string): { status: SaleStatus; overdue: number } {
+  const outstanding = Math.max(0, Number(inv.outstanding_amount ?? 0))
+  const total = Math.max(0, Number(inv.grand_total ?? 0))
+  const dueDate = inv.due_date || inv.posting_date
+
+  if (outstanding <= 0) {
+    return { status: 'Paid', overdue: 0 }
+  }
+
+  if (inv.status === 'Overdue' || (dueDate && dueDate < todayIso)) {
+    return { status: 'Overdue', overdue: outstanding }
+  }
+
+  if (inv.status === 'Partly Paid' || outstanding < total) {
+    return { status: 'Partially Paid', overdue: 0 }
+  }
+
+  return { status: 'Pending', overdue: 0 }
+}
+
 export function DashboardView() {
+  const { branches } = useWindsealSession()
+
+  const [invoices, setInvoices] = useState<SalesInvoiceRow[]>([])
+  const [customers, setCustomers] = useState<CustomerRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const loadData = useCallback(async () => {
+    try {
+      const [invRes, custRes] = await Promise.all([
+        windsealApi.listSalesInvoices({ page_size: 200 }),
+        windsealApi.listCustomers({ page_size: 200 })
+      ])
+
+      setInvoices(invRes.data ?? [])
+      setCustomers(custRes.data ?? [])
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load Windseal dashboard analytics')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadData()
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [loadData])
+
+  const mappedSales = useMemo<SaleRecord[]>(() => {
+    const todayIso = getTodayLocalIso()
+    const customerMap = new Map(customers.map(c => [c.name, c]))
+
+    return invoices.map(inv => {
+      const cust = customerMap.get(inv.customer)
+      const branch = matchBranchSlug(inv.ws_dispatch_branch, branches, cust?.ws_preferred_branch)
+      const amount = Math.max(0, Number(inv.grand_total ?? 0))
+      const outstanding = Math.max(0, Number(inv.outstanding_amount ?? 0))
+      const { status, overdue } = mapInvoiceStatus(inv, todayIso)
+      const date = inv.posting_date || todayIso
+      const balanceDate = inv.due_date || date
+      const rawBucket = getAgeingBucket(balanceDate, todayIso)
+
+      return {
+        id: inv.name,
+        branch,
+        customer: cust?.customer_name || inv.customer,
+        amount,
+        outstanding,
+        overdue,
+        status,
+        type: 'Invoice',
+        date,
+        balanceDate,
+        ageBucket: rawBucket === '90+ Days' ? '>90 Days' : rawBucket
+      }
+    })
+  }, [invoices, customers, branches])
+
+  const mappedCustomers = useMemo<CustomerRecord[]>(() => {
+    return customers.map(c => ({
+      id: c.name,
+      branch: matchBranchSlug(c.ws_preferred_branch, branches),
+      name: c.customer_name || c.name,
+      company: c.customer_name || c.name,
+      email: c.email_id || '',
+      phone: c.mobile_no || '',
+      owner: c.territory || 'Sales',
+      status: c.disabled ? 'Inactive' : 'Customer',
+      totalOrders: 0,
+      totalSales: 0,
+      outstanding: 0,
+      overdue: 0,
+      lastInvoiceDate: c.modified?.slice(0, 10) || ''
+    }))
+  }, [customers, branches])
+
   // Derive qualifying sales once (excludes non-binding Quotations & guards duplicates)
-  const qualifyingSales = useMemo(() => getQualifyingSales(SALES_SEED), [])
+  const qualifyingSales = useMemo(() => getQualifyingSales(mappedSales), [mappedSales])
   const referenceDate = useMemo(() => getReferenceDate(qualifyingSales), [qualifyingSales])
   const defaultRange = useMemo(() => getPresetRange('last_30', referenceDate), [referenceDate])
 
   const [branchFilter, setBranchFilter] = useState<'all' | BranchSlug>('all')
   const [datePreset, setDatePreset] = useState<DatePreset>('last_30')
-  const [customFrom, setCustomFrom] = useState(defaultRange.from)
-  const [customTo, setCustomTo] = useState(defaultRange.to)
+  const [userCustomRange, setUserCustomRange] = useState<{ from: string; to: string } | null>(null)
   const [selectedAgeingBucket, setSelectedAgeingBucket] = useState<AgeingBucket | null>(null)
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerSummaryRow | null>(null)
+
+  const customFrom = userCustomRange?.from ?? defaultRange.from
+  const customTo = userCustomRange?.to ?? defaultRange.to
 
   const dateValidation = useMemo(() => {
     if (datePreset !== 'custom') return { valid: true as const }
@@ -99,7 +230,7 @@ export function DashboardView() {
 
   const metrics = useMemo(() => computeDashboardMetrics(filteredSales), [filteredSales])
   const trendData = useMemo(() => computeTrendSeries(filteredSales), [filteredSales])
-  const branchBreakdown = useMemo(() => computeBranchBreakdown(periodSales), [periodSales])
+  const branchBreakdown = useMemo(() => computeBranchBreakdown(periodSales, branches), [periodSales, branches])
 
   const periodTotalSales = useMemo(
     () => periodSales.reduce((acc, s) => acc + s.amount, 0),
@@ -107,13 +238,13 @@ export function DashboardView() {
   )
 
   const ageingData = useMemo(
-    () => computeAgeingBreakdown(filteredSales, referenceDate),
-    [filteredSales, referenceDate]
+    () => computeAgeingBreakdown(filteredSales, referenceDate, branches),
+    [filteredSales, referenceDate, branches]
   )
 
   const customerRows = useMemo(
-    () => buildCustomerSummaries(filteredSales, CUSTOMERS_SEED, referenceDate),
-    [filteredSales, referenceDate]
+    () => buildCustomerSummaries(filteredSales, mappedCustomers, referenceDate, branches),
+    [filteredSales, mappedCustomers, referenceDate, branches]
   )
 
   const hasActiveFilters =
@@ -126,8 +257,7 @@ export function DashboardView() {
       if (preset !== 'custom') {
         const range = getPresetRange(preset, referenceDate)
 
-        setCustomFrom(range.from)
-        setCustomTo(range.to)
+        setUserCustomRange(range)
       }
     },
     [referenceDate]
@@ -136,11 +266,10 @@ export function DashboardView() {
   const handleReset = useCallback(() => {
     setBranchFilter('all')
     setDatePreset('last_30')
-    setCustomFrom(defaultRange.from)
-    setCustomTo(defaultRange.to)
+    setUserCustomRange(null)
     setSelectedAgeingBucket(null)
     setSelectedCustomer(null)
-  }, [defaultRange])
+  }, [])
 
   const handleFilterCustomersByBucket = useCallback((bucket: AgeingBucket) => {
     setSelectedAgeingBucket(bucket)
@@ -154,14 +283,15 @@ export function DashboardView() {
   return (
     <div className='flex w-full min-w-0 flex-col gap-6'>
       <DashboardFilters
+        branches={branches}
         branchFilter={branchFilter}
         onBranchChange={setBranchFilter}
         datePreset={datePreset}
         onDatePresetChange={handleDatePresetChange}
         customFrom={customFrom}
         customTo={customTo}
-        onCustomFromChange={setCustomFrom}
-        onCustomToChange={setCustomTo}
+        onCustomFromChange={value => setUserCustomRange(prev => ({ from: value, to: prev?.to ?? defaultRange.to }))}
+        onCustomToChange={value => setUserCustomRange(prev => ({ from: prev?.from ?? defaultRange.from, to: value }))}
         activeRange={activeRange}
         maxDate={referenceDate}
         dateError={dateValidation.error}
@@ -176,7 +306,7 @@ export function DashboardView() {
           title='Total Sales'
           value={formatINR(metrics.totalSales)}
           compactValue={metrics.totalSales >= 100_000 ? formatINRCompact(metrics.totalSales) : undefined}
-          tooltip='Total value of qualifying Sales, Invoices, and Payments within the selected reporting period and branch filter. Quotations are excluded.'
+          tooltip='Total value of submitted Sales Invoices within the selected reporting period and branch filter.'
           progressValue={metrics.collectionRate}
           progressToneClassName='bg-chart-2'
           subtitle={`${formatPercent(metrics.collectionRate, 1)} collected`}
@@ -186,7 +316,7 @@ export function DashboardView() {
           icon={<ShoppingBagIcon className='size-4' />}
           title='Total Orders'
           value={String(metrics.orders)}
-          tooltip='Count of qualifying sales, invoice, and payment transactions within the selected reporting period. Quotations are excluded.'
+          tooltip='Count of submitted Sales Invoices within the selected reporting period.'
           subtitle={
             metrics.orders > 0
               ? `Avg. ${formatINR(metrics.avgOrderValue)} / order`
@@ -198,8 +328,8 @@ export function DashboardView() {
           icon={<UsersIcon className='size-4' />}
           title='Total Customers'
           value={String(metrics.uniqueCustomers)}
-          tooltip='Number of unique customer accounts with at least one qualifying transaction in the selected reporting period and branch.'
-          subtitle={branchFilter === 'all' ? 'Across all 4 branches' : 'In selected branch'}
+          tooltip='Number of unique customer accounts with at least one invoice in the selected reporting period and branch.'
+          subtitle={branchFilter === 'all' ? `Across all ${branches.length || 5} branches` : 'In selected branch'}
           toneClassName='bg-chart-3/12 text-chart-3'
         />
         <KpiCard
@@ -207,7 +337,7 @@ export function DashboardView() {
           title='Total Outstanding'
           value={formatINR(metrics.totalOutstanding)}
           compactValue={metrics.totalOutstanding >= 100_000 ? formatINRCompact(metrics.totalOutstanding) : undefined}
-          tooltip='Total unpaid invoice balance across qualifying records in the selected period and branch filter.'
+          tooltip='Total unpaid invoice balance across records in the selected period and branch filter.'
           progressValue={metrics.outstandingShare}
           progressToneClassName='bg-chart-4'
           subtitle={`${formatPercent(metrics.outstandingShare, 1)} of total sales`}
@@ -219,7 +349,7 @@ export function DashboardView() {
           title='Overdue Amount'
           value={formatINR(metrics.totalOverdue)}
           compactValue={metrics.totalOverdue >= 100_000 ? formatINRCompact(metrics.totalOverdue) : undefined}
-          tooltip='Portion of outstanding balance that is past its applicable due date and requires immediate follow-up.'
+          tooltip='Portion of outstanding balance that is past its applicable due date and requires follow-up.'
           progressValue={metrics.overdueShareOfOutstanding}
           progressToneClassName='bg-destructive'
           subtitle={
@@ -302,7 +432,9 @@ export function DashboardView() {
             ) : (
               <div className='text-muted-foreground flex flex-col items-center justify-center gap-2 py-16 text-center'>
                 <TrendingUpIcon className='size-8 opacity-40' aria-hidden='true' />
-                <p className='text-sm font-medium'>No sales activity in this reporting window</p>
+                <p className='text-sm font-medium'>
+                  {loading ? 'Loading live ERPNext invoices...' : 'No sales activity in this reporting window'}
+                </p>
                 <p className='max-w-xs text-xs'>
                   {dateValidation.error ?? 'Choose a different date range or reset filters to view daily trends.'}
                 </p>
@@ -333,6 +465,7 @@ export function DashboardView() {
       {/* Customer Wise Sales & Outstanding Table */}
       <CustomerSalesTable
         rows={customerRows}
+        branches={branches}
         branchFilter={branchFilter}
         onBranchChange={setBranchFilter}
         ageingFilter={selectedAgeingBucket}
@@ -340,6 +473,12 @@ export function DashboardView() {
         onSelectCustomer={setSelectedCustomer}
         exportDateIso={referenceDate}
         periodLabel={periodLabel}
+        isLoading={loading}
+        error={error}
+        onRetry={() => {
+          setLoading(true)
+          void loadData()
+        }}
       />
 
       {/* Customer Detail Drawer */}

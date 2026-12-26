@@ -5,17 +5,9 @@ import { Cell, Label, Pie, PieChart } from 'recharts'
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
-import { type BranchSlug, formatINR } from '@/data/windseal-data'
-import { type BranchBreakdownItem, formatINRCompact, formatPercent } from '@/lib/analytics'
+import { type BranchBreakdownItem, type BranchSlug, formatINRCompact, formatPercent } from '@/lib/analytics'
 import { cn } from '@/lib/utils'
-
-const branchChartConfig = {
-  sales: { label: 'Sales' },
-  'branch-1': { label: 'Hyderabad', color: 'var(--chart-1)' },
-  'branch-2': { label: 'Bengaluru', color: 'var(--chart-2)' },
-  'branch-3': { label: 'Kolkata', color: 'var(--chart-3)' },
-  'branch-4': { label: 'Others', color: 'var(--chart-4)' }
-} satisfies ChartConfig
+import { formatINR } from '@/lib/windseal-api'
 
 type BranchSalesCardProps = {
   data: BranchBreakdownItem[]
@@ -34,6 +26,11 @@ export function BranchSalesCard({
 }: BranchSalesCardProps) {
   const hasData = totalSales > 0
   const activeItem = selectedBranch === 'all' ? null : data.find(d => d.slug === selectedBranch)
+
+  const branchChartConfig: ChartConfig = {
+    sales: { label: 'Sales' },
+    ...Object.fromEntries(data.map(b => [b.slug, { label: b.city, color: b.fill }]))
+  }
 
   return (
     <Card className='flex h-full min-w-0 flex-col overflow-hidden border shadow-xs'>

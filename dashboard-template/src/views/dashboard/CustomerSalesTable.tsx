@@ -23,9 +23,9 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { BRANCHES, type BranchSlug, formatINR } from '@/data/windseal-data'
 import {
   type AgeingBucket,
+  type BranchSlug,
   type CustomerPaymentStatus,
   type CustomerSummaryRow,
   type OutstandingFilter,
@@ -33,6 +33,7 @@ import {
   formatDisplayDate
 } from '@/lib/analytics'
 import { cn } from '@/lib/utils'
+import { type WindsealBranch, formatINR } from '@/lib/windseal-api'
 
 type SortField = 'customer' | 'branchCity' | 'sales' | 'totalPaid' | 'outstanding' | 'overdue' | 'paymentStatus' | 'lastDate'
 type SortDir = 'asc' | 'desc'
@@ -46,6 +47,7 @@ const PAYMENT_STATUS_ORDER: Record<CustomerPaymentStatus, number> = {
 
 type CustomerSalesTableProps = {
   rows: CustomerSummaryRow[]
+  branches: WindsealBranch[]
   branchFilter: 'all' | BranchSlug
   onBranchChange: (branch: 'all' | BranchSlug) => void
   ageingFilter: AgeingBucket | null
@@ -59,11 +61,6 @@ type CustomerSalesTableProps = {
 }
 
 const PAGE_SIZE_OPTIONS = [5, 10, 20, 50]
-
-const TABLE_BRANCH_ITEMS: Record<string, string> = {
-  all: 'All Branches',
-  ...Object.fromEntries(BRANCHES.map(b => [b.slug, `${b.label} (${b.city})`]))
-}
 
 const STATUS_ITEMS: Record<string, string> = {
   all: 'All Statuses',
@@ -133,6 +130,7 @@ function SortableHead({
 
 export function CustomerSalesTable({
   rows,
+  branches,
   branchFilter,
   onBranchChange,
   ageingFilter,
@@ -144,6 +142,11 @@ export function CustomerSalesTable({
   error = null,
   onRetry
 }: CustomerSalesTableProps) {
+  const branchItems: Record<string, string> = {
+    all: 'All Branches',
+    ...Object.fromEntries(branches.map(b => [b.slug, `${b.warehouse_name} (${b.city || b.warehouse_name})`]))
+  }
+
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | CustomerPaymentStatus>('all')
   const [outstandingFilter, setOutstandingFilter] = useState<OutstandingFilter>('all')
@@ -291,7 +294,7 @@ export function CustomerSalesTable({
               ])}
               summaryRow={[
                 `TOTAL (${filteredAndSorted.length} customers)`,
-                branchFilter === 'all' ? 'All Branches' : BRANCHES.find(b => b.slug === branchFilter)?.city ?? '',
+                branchFilter === 'all' ? 'All Branches' : branches.find(b => b.slug === branchFilter)?.city ?? '',
                 totals.orders,
                 formatINR(totals.sales),
                 formatINR(totals.totalPaid),
@@ -326,7 +329,7 @@ export function CustomerSalesTable({
           </div>
 
           <Select
-            items={TABLE_BRANCH_ITEMS}
+            items={branchItems}
             value={branchFilter}
             onValueChange={v => {
               if (v) {
@@ -341,9 +344,9 @@ export function CustomerSalesTable({
             <SelectContent>
               <SelectGroup>
                 <SelectItem value='all'>All Branches</SelectItem>
-                {BRANCHES.map(b => (
+                {branches.map(b => (
                   <SelectItem key={b.slug} value={b.slug}>
-                    {b.label} ({b.city})
+                    {b.warehouse_name} ({b.city || b.warehouse_name})
                   </SelectItem>
                 ))}
               </SelectGroup>

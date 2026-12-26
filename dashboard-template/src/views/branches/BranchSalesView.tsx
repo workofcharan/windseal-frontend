@@ -1,12 +1,14 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { AlertCircleIcon, CheckCircle2Icon, IndianRupeeIcon, PlusIcon, SearchIcon, WalletIcon } from 'lucide-react'
+import { AlertCircleIcon, IndianRupeeIcon, PlusIcon, SearchIcon, WalletIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { useWindsealSession } from '@/components/WindsealSessionProvider'
 import { CsvExportButton } from '@/components/shared/CsvExportButton'
 import { KpiCard } from '@/components/shared/KpiCard'
+import { OwnershipBadge } from '@/components/shared/OwnershipBanner'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -22,183 +24,185 @@ import {
 } from '@/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  BRANCH_MAP,
-  type BranchSlug,
-  SALES_SEED,
-  type SaleRecord,
-  type SaleRecordType,
-  type SaleStatus,
-  formatDate,
-  formatINR
-} from '@/data/windseal-data'
+import { formatDate, formatINR, windsealApi } from '@/lib/windseal-api'
 
-export function BranchSalesView({ branch }: { branch: BranchSlug }) {
-  const info = BRANCH_MAP[branch]
-  const [records, setRecords] = useState<SaleRecord[]>(() => SALES_SEED.filter(s => s.branch === branch))
-  const [tab, setTab] = useState<'All' | SaleRecordType>('All')
-  const [statusFilter, setStatusFilter] = useState<'All' | SaleStatus>('All')
+interface UnifiedSaleRow {
+  id: string
+  type: 'Invoice' | 'Sales Order' | 'Quotation'
+  party: string
+  amount: number
+  outstanding: number
+  status: string
+  date: string
+}
+
+export function BranchSalesView({ branch }: { branch: string }) {
+  const { resolveBranch, isEntityWritable } = useWindsealSession()
+  const info = resolveBranch(branch)
+  const warehouse = info?.name || branch
+  const soWritable = isEntityWritable('Sales Order')
+
+  const [rows, setRows] = useState<UnifiedSaleRow[]>([])
+  const [tab, setTab] = useState<'All' | UnifiedSaleRow['type']>('All')
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
 
   const [customer, setCustomer] = useState('')
-  const [amount, setAmount] = useState('')
-  const [type, setType] = useState<SaleRecordType>('Sale')
-  const [status, setStatus] = useState<SaleStatus>('Paid')
+  const [itemCode, setItemCode] = useState('WS-RLR-ADJ-120')
+  const [qty, setQty] = useState('10')
+  const [rate, setRate] = useState('420')
+
+  const [deliveryDate, setDeliveryDate] = useState(() => {
+    const d = new Date()
+
+    d.setDate(d.getDate() + 7)
+
+    return d.toISOString().slice(0, 10)
+  })
+
+  const loadSales = useCallback(async () => {
+    try {
+      const [invRes, soRes, qRes] = await Promise.all([
+        windsealApi.listSalesInvoices({ page: 1, page_size: 50, branch: warehouse }),
+        windsealApi.listSalesOrders({ page: 1, page_size: 50, branch: warehouse }),
+        windsealApi.listQuotations({ page: 1, page_size: 50, branch: warehouse })
+      ])
+
+      const unified: UnifiedSaleRow[] = [
+        ...(invRes.data ?? []).map(r => ({
+          id: r.name,
+          type: 'Invoice' as const,
+          party: r.customer,
+          amount: Number(r.grand_total || 0),
+          outstanding: Number(r.outstanding_amount || 0),
+          status: r.status,
+          date: r.posting_date
+        })),
+        ...(soRes.data ?? []).map(r => ({
+          id: r.name,
+          type: 'Sales Order' as const,
+          party: r.customer,
+          amount: Number(r.grand_total || 0),
+          outstanding: 0,
+          status: r.status,
+          date: r.transaction_date
+        })),
+        ...(qRes.data ?? []).map(r => ({
+          id: r.name,
+          type: 'Quotation' as const,
+          party: r.party_name,
+          amount: Number(r.grand_total || 0),
+          outstanding: 0,
+          status: r.status,
+          date: r.transaction_date
+        }))
+      ]
+
+      setRows(unified)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load branch sales')
+    }
+  }, [warehouse])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadSales()
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [loadSales])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
 
-    return records.filter(
-      r =>
-        (tab === 'All' || r.type === tab) &&
-        (statusFilter === 'All' || r.status === statusFilter) &&
-        (!q || r.customer.toLowerCase().includes(q) || r.id.toLowerCase().includes(q))
+    return rows.filter(
+      r => (tab === 'All' || r.type === tab) && (!q || r.party.toLowerCase().includes(q) || r.id.toLowerCase().includes(q))
     )
-  }, [records, tab, statusFilter, search])
+  }, [rows, tab, search])
 
   const stats = useMemo(() => {
-    const salesOnly = records.filter(r => r.type !== 'Quotation')
+    const invs = rows.filter(r => r.type === 'Invoice')
+    const total = invs.reduce((a, r) => a + r.amount, 0)
+    const outstanding = invs.reduce((a, r) => a + r.outstanding, 0)
 
     return {
-      total: salesOnly.reduce((a, r) => a + r.amount, 0),
-      collected: salesOnly.reduce((a, r) => a + (r.amount - r.outstanding), 0),
-      outstanding: salesOnly.reduce((a, r) => a + r.outstanding, 0),
-      overdue: salesOnly.reduce((a, r) => a + r.overdue, 0)
+      total,
+      collected: Math.max(0, total - outstanding),
+      outstanding,
+      orders: rows.filter(r => r.type === 'Sales Order').length
     }
-  }, [records])
+  }, [rows])
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAddOrder = async (e: React.FormEvent) => {
     e.preventDefault()
-    const amt = Number(amount)
 
-    if (!customer.trim() || !amt || amt <= 0) {
-      toast.error('Enter a valid customer name and amount.')
+    if (!customer.trim() || !itemCode.trim()) {
+      toast.error('Customer and item code are required.')
 
       return
     }
 
-    const outstanding = status === 'Paid' ? 0 : amt
-    const overdue = status === 'Overdue' ? amt : 0
-    const today = '2026-10-24'
-
-    const next: SaleRecord = {
-      id: `SL-${Math.floor(1000 + Math.random() * 8999)}`,
-      branch,
-      customer: customer.trim(),
-      amount: amt,
-      outstanding,
-      overdue,
-      status,
-      type,
-      date: today,
-      balanceDate: today,
-      ageBucket: '0-30 Days'
+    try {
+      await windsealApi.createSalesOrder({
+        customer: customer.trim(),
+        delivery_date: deliveryDate,
+        ws_dispatch_branch: warehouse,
+        items: [{ item_code: itemCode.trim(), qty: Number(qty) || 1, rate: Number(rate) || 0 }]
+      })
+      toast.success(`Created Sales Order for ${customer.trim()}`)
+      setCustomer('')
+      setOpen(false)
+      await loadSales()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to create Sales Order')
     }
-
-    setRecords(prev => [next, ...prev])
-    setCustomer('')
-    setAmount('')
-    setOpen(false)
-    toast.success(`Added ${type} for ${next.customer}`)
   }
 
   return (
     <div className='flex flex-col gap-6'>
       <div className='flex flex-wrap items-end justify-between gap-4'>
         <div className='flex flex-col gap-1'>
-          <Badge variant='secondary' className='w-fit'>
-            {info.label} · {info.city}
-          </Badge>
-          <h1 className='text-foreground text-2xl font-semibold tracking-tight'>Sales</h1>
-          <p className='text-muted-foreground text-sm'>Manage sales, quotations, invoices, and collections for {info.city}.</p>
+          <div className='flex items-center gap-2'>
+            <Badge variant='secondary'>{info?.city || 'Branch'}</Badge>
+            <OwnershipBadge entityType='Sales Invoice' />
+          </div>
+          <h1 className='text-foreground text-2xl font-semibold tracking-tight'>
+            {info?.warehouse_name || branch} — Sales
+          </h1>
+          <p className='text-muted-foreground text-sm'>Manager: {info?.manager || '—'} · Invoices, Sales Orders &amp; Quotations</p>
         </div>
 
-        <div className='flex flex-wrap items-center gap-2'>
+        <div className='flex items-center gap-2'>
           <CsvExportButton
-            filename={`${branch}-sales.csv`}
-            headers={['ID', 'Customer', 'Type', 'Amount', 'Outstanding', 'Overdue', 'Status', 'Date']}
-            rows={filtered.map(r => [r.id, r.customer, r.type, r.amount, r.outstanding, r.overdue, r.status, formatDate(r.date)])}
+            filename={`windseal-${branch}-sales.csv`}
+            headers={['ID', 'Type', 'Customer', 'Amount', 'Outstanding', 'Status', 'Date']}
+            rows={filtered.map(r => [r.id, r.type, r.party, r.amount, r.outstanding, r.status, r.date])}
           />
           <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger render={<Button />}>
+            <DialogTrigger render={<Button disabled={!soWritable} />}>
               <PlusIcon data-icon='inline-start' />
-              New Record
+              New Sales Order
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Add Sale Record</DialogTitle>
-                <DialogDescription>
-                  Create a new sale, quotation, invoice, or payment entry for {info.label} ({info.city}).
-                </DialogDescription>
+                <DialogTitle>New Branch Sales Order</DialogTitle>
+                <DialogDescription>Dispatches from {info?.warehouse_name || warehouse}.</DialogDescription>
               </DialogHeader>
-              <form onSubmit={handleAdd} className='flex flex-col gap-4'>
+              <form onSubmit={handleAddOrder} className='flex flex-col gap-4'>
                 <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor='sale-customer'>Customer</FieldLabel>
-                    <Input
-                      id='sale-customer'
-                      value={customer}
-                      onChange={e => setCustomer(e.target.value)}
-                      placeholder='Customer or company name'
-                      required
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor='sale-amount'>Amount (INR)</FieldLabel>
-                    <Input
-                      id='sale-amount'
-                      type='number'
-                      min='1'
-                      value={amount}
-                      onChange={e => setAmount(e.target.value)}
-                      placeholder='e.g. 85000'
-                      required
-                    />
-                  </Field>
-                  <div className='grid grid-cols-2 gap-3'>
-                    <Field>
-                      <FieldLabel>Type</FieldLabel>
-                      <Select value={type} onValueChange={v => v && setType(v as SaleRecordType)}>
-                        <SelectTrigger className='w-full'>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectItem value='Sale'>Sale</SelectItem>
-                            <SelectItem value='Quotation'>Quotation</SelectItem>
-                            <SelectItem value='Invoice'>Invoice</SelectItem>
-                            <SelectItem value='Payment'>Payment</SelectItem>
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field>
-                      <FieldLabel>Status</FieldLabel>
-                      <Select value={status} onValueChange={v => v && setStatus(v as SaleStatus)}>
-                        <SelectTrigger className='w-full'>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectItem value='Paid'>Paid</SelectItem>
-                            <SelectItem value='Partially Paid'>Partially Paid</SelectItem>
-                            <SelectItem value='Pending'>Pending</SelectItem>
-                            <SelectItem value='Overdue'>Overdue</SelectItem>
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
+                  <Field><FieldLabel>Customer</FieldLabel><Input value={customer} onChange={e => setCustomer(e.target.value)} placeholder='Deccan uPVC Fabricators' /></Field>
+                  <Field><FieldLabel>Item Code</FieldLabel><Input value={itemCode} onChange={e => setItemCode(e.target.value)} /></Field>
+                  <div className='grid gap-4 sm:grid-cols-3'>
+                    <Field><FieldLabel>Qty</FieldLabel><Input type='number' min={1} value={qty} onChange={e => setQty(e.target.value)} /></Field>
+                    <Field><FieldLabel>Rate</FieldLabel><Input type='number' min={0} value={rate} onChange={e => setRate(e.target.value)} /></Field>
+                    <Field><FieldLabel>Delivery Date</FieldLabel><Input type='date' value={deliveryDate} onChange={e => setDeliveryDate(e.target.value)} /></Field>
                   </div>
                 </FieldGroup>
                 <DialogFooter>
-                  <Button type='button' variant='outline' onClick={() => setOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button type='submit'>Save Record</Button>
+                  <Button type='button' variant='outline' onClick={() => setOpen(false)}>Cancel</Button>
+                  <Button type='submit'>Create Order</Button>
                 </DialogFooter>
               </form>
             </DialogContent>
@@ -206,106 +210,56 @@ export function BranchSalesView({ branch }: { branch: BranchSlug }) {
         </div>
       </div>
 
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-        <KpiCard
-          icon={<IndianRupeeIcon className='size-4' />}
-          title='Total Sales'
-          value={formatINR(stats.total)}
-          toneClassName='bg-chart-1/12 text-chart-1'
-        />
-        <KpiCard
-          icon={<CheckCircle2Icon className='size-4' />}
-          title='Collected'
-          value={formatINR(stats.collected)}
-          toneClassName='bg-chart-2/12 text-chart-2'
-        />
-        <KpiCard
-          icon={<WalletIcon className='size-4' />}
-          title='Outstanding'
-          value={formatINR(stats.outstanding)}
-          toneClassName='bg-chart-4/12 text-chart-4'
-        />
-        <KpiCard
-          icon={<AlertCircleIcon className='size-4' />}
-          title='Overdue'
-          value={formatINR(stats.overdue)}
-          toneClassName='bg-destructive/12 text-destructive'
-        />
+      <div className='grid gap-4 sm:grid-cols-4'>
+        <KpiCard icon={<IndianRupeeIcon className='size-4' />} title='Invoiced' value={formatINR(stats.total)} />
+        <KpiCard icon={<WalletIcon className='size-4' />} title='Collected' value={formatINR(stats.collected)} />
+        <KpiCard icon={<AlertCircleIcon className='size-4' />} title='Outstanding' value={formatINR(stats.outstanding)} />
+        <KpiCard icon={<IndianRupeeIcon className='size-4' />} title='Sales Orders' value={String(stats.orders)} />
       </div>
 
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <Tabs value={tab} onValueChange={v => setTab(v as 'All' | SaleRecordType)}>
-          <TabsList>
-            <TabsTrigger value='All'>All</TabsTrigger>
-            <TabsTrigger value='Sale'>Sales</TabsTrigger>
-            <TabsTrigger value='Quotation'>Quotations</TabsTrigger>
-            <TabsTrigger value='Invoice'>Invoices</TabsTrigger>
-            <TabsTrigger value='Payment'>Payments</TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        <div className='flex flex-wrap items-center gap-2'>
-          <div className='relative'>
-            <SearchIcon className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
-            <Input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder='Search customer or ID...'
-              className='bg-card w-56 pl-8'
-            />
+      <Card className='p-4'>
+        <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+          <Tabs value={tab} onValueChange={v => setTab(v as typeof tab)}>
+            <TabsList>
+              <TabsTrigger value='All'>All</TabsTrigger>
+              <TabsTrigger value='Invoice'>Invoices</TabsTrigger>
+              <TabsTrigger value='Sales Order'>Sales Orders</TabsTrigger>
+              <TabsTrigger value='Quotation'>Quotations</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <div className='relative w-64'>
+            <SearchIcon className='text-muted-foreground absolute top-2.5 left-2.5 size-4' />
+            <Input value={search} onChange={e => setSearch(e.target.value)} placeholder='Search customer or doc...' className='pl-8' />
           </div>
-          <Select value={statusFilter} onValueChange={v => v && setStatusFilter(v as 'All' | SaleStatus)}>
-            <SelectTrigger className='bg-card w-40'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value='All'>All Statuses</SelectItem>
-                <SelectItem value='Paid'>Paid</SelectItem>
-                <SelectItem value='Partially Paid'>Partially Paid</SelectItem>
-                <SelectItem value='Pending'>Pending</SelectItem>
-                <SelectItem value='Overdue'>Overdue</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
         </div>
-      </div>
 
-      <Card className='py-0'>
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className='pl-6'>ID</TableHead>
-              <TableHead>Customer</TableHead>
+              <TableHead>ID</TableHead>
               <TableHead>Type</TableHead>
+              <TableHead>Customer</TableHead>
               <TableHead className='text-right'>Amount</TableHead>
               <TableHead className='text-right'>Outstanding</TableHead>
-              <TableHead className='text-right'>Overdue</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className='pr-6'>Date</TableHead>
+              <TableHead>Date</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filtered.length ? (
-              filtered.map(r => (
-                <TableRow key={r.id}>
-                  <TableCell className='pl-6 font-medium'>{r.id}</TableCell>
-                  <TableCell>{r.customer}</TableCell>
-                  <TableCell>{r.type}</TableCell>
-                  <TableCell className='text-right font-medium tabular-nums'>{formatINR(r.amount)}</TableCell>
-                  <TableCell className='text-right tabular-nums'>{formatINR(r.outstanding)}</TableCell>
-                  <TableCell className='text-right tabular-nums'>{formatINR(r.overdue)}</TableCell>
-                  <TableCell>
-                    <StatusBadge value={r.status} />
-                  </TableCell>
-                  <TableCell className='pr-6 text-muted-foreground'>{formatDate(r.date)}</TableCell>
-                </TableRow>
-              ))
-            ) : (
+            {filtered.map(r => (
+              <TableRow key={`${r.type}-${r.id}`}>
+                <TableCell className='font-medium'>{r.id}</TableCell>
+                <TableCell>{r.type}</TableCell>
+                <TableCell>{r.party}</TableCell>
+                <TableCell className='text-right tabular-nums'>{formatINR(r.amount)}</TableCell>
+                <TableCell className='text-right tabular-nums'>{formatINR(r.outstanding)}</TableCell>
+                <TableCell><StatusBadge value={r.status} /></TableCell>
+                <TableCell>{formatDate(r.date)}</TableCell>
+              </TableRow>
+            ))}
+            {filtered.length === 0 && (
               <TableRow>
-                <TableCell colSpan={8} className='text-muted-foreground h-24 text-center'>
-                  No matching sales records found.
-                </TableCell>
+                <TableCell colSpan={7} className='text-muted-foreground py-8 text-center text-sm'>No sales records for this branch yet.</TableCell>
               </TableRow>
             )}
           </TableBody>

@@ -49,8 +49,9 @@ import {
 } from '@/components/ui/sidebar'
 
 // Config Imports
-import { navItems } from '@/configs/navConfig'
+import { buildNavItems } from '@/configs/navConfig'
 import themeConfig from '@/configs/themeConfig'
+import { useWindsealSession } from '@/components/WindsealSessionProvider'
 
 // Util Imports
 import { cn } from '@/lib/utils'
@@ -456,7 +457,8 @@ const SidebarLayout = () => {
   // Anything absent from this map falls back to "open if it holds the active route".
   const [openItems, setOpenItems] = useState<Record<string, boolean>>({})
 
-  const navGroups = navItems
+  const { branches } = useWindsealSession()
+  const navGroups = useMemo(() => buildNavItems(branches), [branches])
 
   const activeBranchKeys = useMemo(
     () => getActiveBranchKeys(navGroups, pathname, searchParams),

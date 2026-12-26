@@ -6,6 +6,7 @@ import { MotionConfig } from 'framer-motion'
 
 // Component Imports
 import { ThemeProvider } from './ThemeProvider'
+import { WindsealSessionProvider } from './WindsealSessionProvider'
 import { SidebarProvider } from './ui/sidebar'
 import { TooltipProvider } from './ui/tooltip'
 
@@ -19,7 +20,9 @@ const Providers = ({ children, sidebarDefaultOpen }: Props) => {
     <MotionConfig reducedMotion='user'>
       <ThemeProvider attribute='class' defaultTheme='light' enableSystem={true}>
         <TooltipProvider>
-          <SidebarProvider defaultOpen={sidebarDefaultOpen}>{children}</SidebarProvider>
+          <WindsealSessionProvider>
+            <SidebarProvider defaultOpen={sidebarDefaultOpen}>{children}</SidebarProvider>
+          </WindsealSessionProvider>
         </TooltipProvider>
       </ThemeProvider>
     </MotionConfig>

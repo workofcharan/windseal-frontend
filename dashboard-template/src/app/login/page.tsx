@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function LoginPage() {
   return (
-    <div className='bg-background grid min-h-svh lg:grid-cols-2'>
+    <div className='bg-background grid min-h-svh w-full flex-1 lg:grid-cols-2'>
       <div className='flex flex-col gap-6 p-6 md:p-10'>
         <div className='flex items-center justify-between gap-4'>
           <Link href='/dashboard' className='inline-flex items-center'>

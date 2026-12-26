@@ -1,11 +1,12 @@
-// Next Imports
+'use client'
+
 import Link from 'next/link'
 
-// Third-party Imports
 import { LayoutDashboardIcon, LogOutIcon, SettingsIcon } from 'lucide-react'
 
-// Component Imports
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { useWindsealSession } from '@/components/WindsealSessionProvider'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -17,38 +18,42 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 
-const STATIC_USER = {
-  fullName: 'Charan Reddy',
-  email: 'charan@windseal.com',
-  imageUrl: '/images/avatars/avatar-1.webp',
-  initials: 'CR'
-}
-
 const ProfileDropdown = () => {
+  const { session, signOut } = useWindsealSession()
+  const fullName = session?.full_name || 'Windseal User'
+  const email = session?.email || 'user@windseal.local'
+
+  const initials = fullName
+    .split(/\s+/)
+    .map(p => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+
+  const primaryRole = session?.roles?.find(r => r.startsWith('Windseal')) || session?.roles?.[0] || 'User'
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={<Button variant='ghost' size='icon' className='relative rounded-full hover:bg-transparent' />}
       >
         <Avatar>
-          <AvatarImage src={STATIC_USER.imageUrl} alt={STATIC_USER.fullName} />
-          <AvatarFallback>{STATIC_USER.initials}</AvatarFallback>
+          <AvatarFallback>{initials || 'WS'}</AvatarFallback>
         </Avatar>
         <span className='ring-card bg-success-solid absolute right-0 bottom-0 block size-2 rounded-full ring-2' />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align='end' className='w-60'>
+      <DropdownMenuContent align='end' className='w-64'>
         <DropdownMenuGroup>
-          <DropdownMenuLabel className='flex items-center gap-4 px-2 py-2.5 font-normal'>
-            <div className='relative'>
-              <Avatar className='size-10'>
-                <AvatarImage src={STATIC_USER.imageUrl} alt={STATIC_USER.fullName} />
-                <AvatarFallback>{STATIC_USER.initials}</AvatarFallback>
-              </Avatar>
-              <span className='ring-card bg-success-solid absolute right-0 bottom-0 block size-2 rounded-full ring-2' />
-            </div>
-            <div className='flex flex-1 flex-col items-start'>
-              <span className='text-foreground text-base font-semibold'>{STATIC_USER.fullName}</span>
-              <span className='text-muted-foreground text-sm'>{STATIC_USER.email}</span>
+          <DropdownMenuLabel className='flex items-center gap-3 px-2 py-2.5 font-normal'>
+            <Avatar className='size-10'>
+              <AvatarFallback>{initials || 'WS'}</AvatarFallback>
+            </Avatar>
+            <div className='flex min-w-0 flex-1 flex-col items-start gap-0.5'>
+              <span className='text-foreground truncate text-sm font-semibold'>{fullName}</span>
+              <span className='text-muted-foreground truncate text-xs'>{email}</span>
+              <Badge variant='secondary' className='mt-0.5 text-[10px]'>
+                {primaryRole}
+              </Badge>
             </div>
           </DropdownMenuLabel>
         </DropdownMenuGroup>
@@ -68,12 +73,10 @@ const ProfileDropdown = () => {
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuGroup>
-          <DropdownMenuItem render={<Link href='/login' />}>
-            <LogOutIcon />
-            <span>Sign out</span>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
+        <DropdownMenuItem onClick={() => void signOut()}>
+          <LogOutIcon />
+          <span>Sign Out</span>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

@@ -1,6 +1,8 @@
 // Third-party Imports
 import type * as Icon from 'lucide-react'
 
+import type { WindsealBranch } from '@/lib/windseal-api'
+
 type IconName = keyof typeof Icon
 
 export type MenuLeafSubItem = {
@@ -43,62 +45,62 @@ export type NavItem = {
   items: MenuItem[]
 }
 
-const createBranchItem = (branchNumber: number): MenuItem => {
-  const slug = `branch-${branchNumber}`
+const createBranchItem = (branch: WindsealBranch): MenuItem => ({
+  icon: 'Building2Icon',
+  label: branch.warehouse_name.replace(/\s+Branch$/, ''),
+  childItems: [
+    { label: 'Sales', href: `/branches/${branch.slug}/sales` },
+    { label: 'Inventory', href: `/branches/${branch.slug}/inventory` },
+    { label: 'Employees', href: `/branches/${branch.slug}/employees` },
+    { label: 'Customers', href: `/branches/${branch.slug}/customers` }
+  ]
+})
 
-  return {
-    icon: 'Building2Icon',
-    label: `Branch ${branchNumber}`,
-    childItems: [
-      { label: 'Sales', href: `/branches/${slug}/sales` },
-      { label: 'Inventory', href: `/branches/${slug}/inventory` },
-      { label: 'Employees', href: `/branches/${slug}/employees` },
-      { label: 'Customers', href: `/branches/${slug}/customers` }
-    ]
-  }
+export function buildNavItems(branches: WindsealBranch[]): NavItem[] {
+  return [
+    {
+      items: [
+        {
+          icon: 'LayoutDashboardIcon',
+          label: 'Dashboard',
+          href: '/dashboard'
+        }
+      ]
+    },
+    {
+      groupLabel: 'Branches',
+      items: branches.map(createBranchItem)
+    },
+    {
+      groupLabel: 'CRM',
+      items: [
+        {
+          icon: 'UsersIcon',
+          label: 'Customers & Leads',
+          href: '/crm/customers'
+        }
+      ]
+    },
+    {
+      items: [
+        {
+          icon: 'CreditCardIcon',
+          label: 'Payments',
+          href: '/payments'
+        },
+        {
+          icon: 'BarChart3Icon',
+          label: 'Reports',
+          href: '/reports'
+        },
+        {
+          icon: 'SettingsIcon',
+          label: 'Settings',
+          href: '/settings'
+        }
+      ]
+    }
+  ]
 }
 
-export const navItems: NavItem[] = [
-  {
-    items: [
-      {
-        icon: 'LayoutDashboardIcon',
-        label: 'Dashboard',
-        href: '/dashboard'
-      }
-    ]
-  },
-  {
-    groupLabel: 'Branches',
-    items: [createBranchItem(1), createBranchItem(2), createBranchItem(3), createBranchItem(4)]
-  },
-  {
-    groupLabel: 'CRM',
-    items: [
-      {
-        icon: 'UsersIcon',
-        label: 'Customers',
-        href: '/crm/customers'
-      }
-    ]
-  },
-  {
-    items: [
-      {
-        icon: 'CreditCardIcon',
-        label: 'Payments',
-        href: '/payments'
-      },
-      {
-        icon: 'BarChart3Icon',
-        label: 'Reports',
-        href: '/reports'
-      },
-      {
-        icon: 'SettingsIcon',
-        label: 'Settings',
-        href: '/settings'
-      }
-    ]
-  }
-]
+export const navItems: NavItem[] = buildNavItems([])

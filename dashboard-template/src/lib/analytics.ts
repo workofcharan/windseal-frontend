@@ -1,10 +1,41 @@
-import {
-  BRANCHES,
-  BRANCH_MAP,
-  type BranchSlug,
-  type CustomerRecord,
-  type SaleRecord
-} from '@/data/windseal-data'
+import { type WindsealBranch, shortBranchLabel } from '@/lib/windseal-api'
+
+export type BranchSlug = string
+
+export type SaleRecordType = 'Sale' | 'Quotation' | 'Invoice' | 'Payment'
+export type SaleStatus = 'Paid' | 'Partially Paid' | 'Pending' | 'Overdue'
+
+export interface SaleRecord {
+  id: string
+  branch: BranchSlug
+  customer: string
+  amount: number
+  outstanding: number
+  overdue: number
+  status: SaleStatus
+  type: SaleRecordType
+  date: string
+  balanceDate: string
+  ageBucket: '0-30 Days' | '31-60 Days' | '61-90 Days' | '>90 Days'
+}
+
+export type CustomerStatus = 'Customer' | 'Prospect' | 'Qualified' | 'Inactive'
+
+export interface CustomerRecord {
+  id: string
+  branch: BranchSlug
+  name: string
+  company: string
+  email: string
+  phone: string
+  owner: string
+  status: CustomerStatus
+  totalOrders: number
+  totalSales: number
+  outstanding: number
+  overdue: number
+  lastInvoiceDate: string
+}
 
 export type DatePreset =
   | 'today'
@@ -45,11 +76,37 @@ export type CustomerPaymentStatus = 'Paid' | 'Partially Paid' | 'Outstanding' | 
 
 export type OutstandingFilter = 'all' | 'has_outstanding' | 'overdue_only' | 'over_1l' | 'settled'
 
-export const BRANCH_COLORS: Record<BranchSlug, string> = {
-  'branch-1': 'var(--chart-1)', // Hyderabad - Blue
-  'branch-2': 'var(--chart-2)', // Bengaluru - Green
-  'branch-3': 'var(--chart-3)', // Kolkata - Violet
-  'branch-4': 'var(--chart-4)' // Others - Orange
+const BRANCH_PALETTE = [
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'var(--chart-5)'
+]
+
+export function getBranchColor(index: number): string {
+  return BRANCH_PALETTE[index % BRANCH_PALETTE.length]
+}
+
+export function resolveBranchDisplay(
+  slug: string,
+  branches: WindsealBranch[]
+): { slug: string; label: string; city: string } {
+  const match = branches.find(b => b.slug === slug || b.name === slug || b.warehouse_name === slug)
+
+  if (match) {
+    return {
+      slug: match.slug,
+      label: match.warehouse_name || shortBranchLabel(match.name),
+      city: match.city || match.warehouse_name
+    }
+  }
+
+  return {
+    slug,
+    label: slug === 'unassigned' ? 'Unassigned' : shortBranchLabel(slug),
+    city: slug === 'unassigned' ? 'General' : shortBranchLabel(slug)
+  }
 }
 
 export const AGEING_COLORS: Record<AgeingBucket, string> = {
@@ -156,7 +213,7 @@ export function getReferenceDate(records: SaleRecord[]): string {
     if (isValidIsoDate(r.date) && r.date > latest) latest = r.date
   }
 
-  return latest || '2026-10-24'
+  return latest || getTodayLocalIso()
 }
 
 export function getPresetRange(preset: Exclude<DatePreset, 'custom'>, asOfIso: string): DateRange {
@@ -239,7 +296,7 @@ export function formatPercent(value: number, decimals = 1): string {
 
 /**
  * Qualifying financial sales:
- * - Excludes non-binding Quotations (preserving existing Windseal accounting rule)
+ * - Excludes non-binding Quotations
  * - Deduplicates defensively by invoice/record ID
  */
 export function getQualifyingSales(records: SaleRecord[]): SaleRecord[] {
@@ -346,27 +403,32 @@ export interface BranchBreakdownItem {
   fill: string
 }
 
-export function computeBranchBreakdown(records: SaleRecord[]): BranchBreakdownItem[] {
+export function computeBranchBreakdown(
+  records: SaleRecord[],
+  branches: WindsealBranch[]
+): BranchBreakdownItem[] {
   const totalSales = records.reduce((acc, s) => acc + s.amount, 0)
 
-  return BRANCHES.map(b => {
-    const branchSales = records.filter(s => s.branch === b.slug)
-    const sales = branchSales.reduce((acc, s) => acc + s.amount, 0)
-    const outstanding = branchSales.reduce((acc, s) => acc + s.outstanding, 0)
-    const overdue = branchSales.reduce((acc, s) => acc + s.overdue, 0)
+  return branches
+    .map((b, idx) => {
+      const branchSales = records.filter(s => s.branch === b.slug)
+      const sales = branchSales.reduce((acc, s) => acc + s.amount, 0)
+      const outstanding = branchSales.reduce((acc, s) => acc + s.outstanding, 0)
+      const overdue = branchSales.reduce((acc, s) => acc + s.overdue, 0)
 
-    return {
-      slug: b.slug,
-      label: b.label,
-      city: b.city,
-      sales,
-      orders: branchSales.length,
-      outstanding,
-      overdue,
-      percentage: totalSales > 0 ? (sales * 100) / totalSales : 0,
-      fill: BRANCH_COLORS[b.slug]
-    }
-  }).sort((a, b) => b.sales - a.sales)
+      return {
+        slug: b.slug,
+        label: b.warehouse_name || shortBranchLabel(b.name),
+        city: b.city || b.warehouse_name,
+        sales,
+        orders: branchSales.length,
+        outstanding,
+        overdue,
+        percentage: totalSales > 0 ? (sales * 100) / totalSales : 0,
+        fill: getBranchColor(idx)
+      }
+    })
+    .sort((a, b) => b.sales - a.sales)
 }
 
 /**
@@ -409,7 +471,11 @@ export interface AgeingBucketSummary {
   isCritical: boolean
 }
 
-export function computeAgeingBreakdown(records: SaleRecord[], asOfIso: string): AgeingBucketSummary[] {
+export function computeAgeingBreakdown(
+  records: SaleRecord[],
+  asOfIso: string,
+  branches: WindsealBranch[]
+): AgeingBucketSummary[] {
   // Only count invoices with positive unpaid balances — never count fully paid invoices.
   const openRecords = records.filter(s => s.outstanding > 0)
   const totalOpen = openRecords.reduce((acc, s) => acc + s.outstanding, 0)
@@ -424,12 +490,13 @@ export function computeAgeingBreakdown(records: SaleRecord[], asOfIso: string): 
     const dueDate = isValidIsoDate(r.balanceDate) ? r.balanceDate : r.date
     const bucket = getAgeingBucket(dueDate, asOfIso)
     const daysAged = Math.max(0, diffDaysIso(dueDate, asOfIso))
+    const resolvedBranch = resolveBranchDisplay(r.branch, branches)
 
     buckets.get(bucket)!.push({
       id: r.id,
       customer: r.customer,
       branch: r.branch,
-      branchCity: BRANCH_MAP[r.branch].city,
+      branchCity: resolvedBranch.city,
       invoiceDate: r.date,
       dueDate,
       daysAged,
@@ -460,13 +527,6 @@ export function computeAgeingBreakdown(records: SaleRecord[], asOfIso: string): 
   })
 }
 
-/**
- * Payment status rules:
- * - Overdue: overdue balance > 0
- * - Paid: outstanding balance === 0
- * - Outstanding: unpaid balance > 0 and nothing paid yet (and not overdue)
- * - Partially Paid: unpaid balance > 0 and partial payment received (and not overdue)
- */
 export function getPaymentStatus(row: {
   sales: number
   outstanding: number
@@ -485,6 +545,7 @@ export function getPaymentStatus(row: {
 export interface CustomerSummaryRow {
   customer: string
   branch: BranchSlug
+  branchLabel: string
   branchCity: string
   orders: number
   sales: number
@@ -502,12 +563,14 @@ export interface CustomerSummaryRow {
 export function buildCustomerSummaries(
   records: SaleRecord[],
   customersSeed: CustomerRecord[],
-  asOfIso: string
+  asOfIso: string,
+  branches: WindsealBranch[]
 ): CustomerSummaryRow[] {
   const crmByCompany = new Map<string, CustomerRecord>()
 
   for (const c of customersSeed) {
     crmByCompany.set(c.company.toLowerCase(), c)
+    crmByCompany.set(c.name.toLowerCase(), c)
   }
 
   const grouped = new Map<
@@ -564,10 +627,13 @@ export function buildCustomerSummaries(
       return Math.max(max, Math.max(0, diffDaysIso(due, asOfIso)))
     }, 0)
 
+    const resolvedBranch = resolveBranchDisplay(g.branch, branches)
+
     return {
       customer: g.customer,
       branch: g.branch,
-      branchCity: BRANCH_MAP[g.branch].city,
+      branchLabel: resolvedBranch.label,
+      branchCity: resolvedBranch.city,
       orders: g.orders,
       sales: g.sales,
       totalPaid,
