@@ -131,9 +131,14 @@ export const BRANCH_MAP: Record<BranchSlug, BranchInfo> = {
   'branch-4': BRANCHES[3]
 }
 
-export const formatINR = (amount: number) => `₹ ${Math.round(amount).toLocaleString('en-IN')}`
+export const formatINR = (amount: number) => {
+  const rounded = Math.round(amount)
+  const sign = rounded < 0 ? '-' : ''
 
-export const formatLakhs = (amount: number) => `₹ ${(amount / 100000).toFixed(2)}L`
+  return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`
+}
+
+export const formatLakhs = (amount: number) => `₹${(amount / 100000).toFixed(2)}L`
 
 export const formatDate = (isoDate: string) => {
   const parts = isoDate.split('-')

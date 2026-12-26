@@ -14,14 +14,14 @@ import { Toaster } from '@/components/ui/sonner'
 
 const PagesLayout = ({ children }: Readonly<{ children: ReactNode }>) => {
   return (
-    <div className='flex h-full w-full min-w-0'>
+    <div className='flex h-full w-full min-w-0 overflow-x-clip'>
       <RouteProgress />
       <Suspense>
         <Sidebar />
       </Suspense>
-      <SidebarInset className='flex flex-1 flex-col'>
+      <SidebarInset className='flex min-w-0 flex-1 flex-col'>
         <Header />
-        <main className='mx-auto size-full max-w-360 flex-1 px-4 py-6 sm:px-6'>{children}</main>
+        <div className='mx-auto size-full min-w-0 max-w-360 flex-1 px-4 py-6 sm:px-6'>{children}</div>
         <Toaster />
         <Footer />
       </SidebarInset>

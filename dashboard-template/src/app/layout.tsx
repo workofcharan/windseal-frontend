@@ -11,7 +11,6 @@ import { NuqsAdapter } from 'nuqs/adapters/next/app'
 // Component Imports
 import Providers from '@/components/Providers'
 import ScrollToTop from '@/components/layout/ScrollToTop'
-import { TooltipProvider } from '@/components/ui/tooltip'
 
 // Util Imports
 import { cn } from '@/lib/utils'
@@ -44,9 +43,7 @@ const RootLayout = ({ children }: Readonly<{ children: ReactNode }>) => {
     >
       <body className='flex min-h-full w-full flex-auto flex-col'>
         <NuqsAdapter>
-          <Providers sidebarDefaultOpen={true}>
-            <TooltipProvider>{children}</TooltipProvider>
-          </Providers>
+          <Providers sidebarDefaultOpen={true}>{children}</Providers>
         </NuqsAdapter>
 
         <ScrollToTop />

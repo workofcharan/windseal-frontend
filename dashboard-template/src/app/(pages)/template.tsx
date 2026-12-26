@@ -17,7 +17,7 @@ const PagesTemplate = ({ children }: Readonly<{ children: ReactNode }>) => {
       initial={{ opacity: 0, y: 14, filter: 'blur(4px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       transition={{ duration: 0.34, ease: PAGE_EASE }}
-      className='flex size-full flex-col will-change-[transform,opacity]'
+      className='flex size-full min-w-0 flex-col will-change-[transform,opacity]'
     >
       {children}
     </motion.div>

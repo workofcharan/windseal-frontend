@@ -2,7 +2,7 @@
 import Link from 'next/link'
 
 // Third-party Imports
-import { LayoutDashboardIcon, SettingsIcon } from 'lucide-react'
+import { LayoutDashboardIcon, LogOutIcon, SettingsIcon } from 'lucide-react'
 
 // Component Imports
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -63,6 +63,15 @@ const ProfileDropdown = () => {
           <DropdownMenuItem render={<Link href='/settings' />}>
             <SettingsIcon />
             <span>Settings</span>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuGroup>
+          <DropdownMenuItem render={<Link href='/login' />}>
+            <LogOutIcon />
+            <span>Sign out</span>
           </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>

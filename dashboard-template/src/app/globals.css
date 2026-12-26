@@ -114,6 +114,7 @@
   --gradient-primary: linear-gradient(135deg, #8773ff 0%, #5741da 50%, #3933b8 100%);
   --gradient-sidebar: linear-gradient(180deg, #081937 0%, #102b60 50%, #11498c 100%);
   --gradient-canvas: linear-gradient(135deg, #e1ebff 0%, #f3f4ff 50%, #dfe6ff 100%);
+  --gradient-login-overlay: linear-gradient(180deg, hsl(218 76% 12% / 0.14) 0%, hsl(218 68% 18% / 0.34) 52%, hsl(218 76% 11% / 0.92) 100%);
 }
 
 .dark {
@@ -167,6 +168,7 @@
   --gradient-primary: linear-gradient(135deg, #8773ff 0%, #5741da 50%, #3933b8 100%);
   --gradient-sidebar: linear-gradient(180deg, #06132b 0%, #0b1f48 55%, #0d3669 100%);
   --gradient-canvas: linear-gradient(135deg, #0a1428 0%, #0f1b36 50%, #0a1326 100%);
+  --gradient-login-overlay: linear-gradient(180deg, hsl(218 76% 9% / 0.22) 0%, hsl(218 68% 14% / 0.44) 52%, hsl(218 76% 8% / 0.95) 100%);
 }
 
 .input-default {

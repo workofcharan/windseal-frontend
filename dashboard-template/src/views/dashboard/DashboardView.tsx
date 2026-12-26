@@ -1,42 +1,49 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
-import { AlertCircleIcon, IndianRupeeIcon, RefreshCwIcon, SearchIcon, ShoppingBagIcon, UsersIcon, WalletIcon } from 'lucide-react'
-import { Bar, BarChart, CartesianGrid, Cell, Label, Pie, PieChart, XAxis, YAxis } from 'recharts'
-
-import { CsvExportButton } from '@/components/shared/CsvExportButton'
-import { KpiCard } from '@/components/shared/KpiCard'
-import { StatusBadge } from '@/components/shared/StatusBadge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
-  BRANCH_MAP,
-  BRANCHES,
-  type BranchSlug,
-  SALES_SEED,
-  formatDate,
-  formatINR,
-  formatLakhs
-} from '@/data/windseal-data'
+  AlertCircleIcon,
+  IndianRupeeIcon,
+  ShoppingBagIcon,
+  TrendingUpIcon,
+  UsersIcon,
+  WalletIcon
+} from 'lucide-react'
+import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from 'recharts'
 
-const BRANCH_COLORS: Record<BranchSlug, string> = {
-  'branch-1': 'var(--chart-1)',
-  'branch-2': 'var(--chart-2)',
-  'branch-3': 'var(--chart-3)',
-  'branch-4': 'var(--chart-4)'
-}
+import { KpiCard } from '@/components/shared/KpiCard'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
+import { type BranchSlug, CUSTOMERS_SEED, SALES_SEED, formatINR } from '@/data/windseal-data'
+import {
+  type AgeingBucket,
+  type CustomerSummaryRow,
+  type DatePreset,
+  type TrendPoint,
+  buildCustomerSummaries,
+  computeAgeingBreakdown,
+  computeBranchBreakdown,
+  computeDashboardMetrics,
+  computeTrendSeries,
+  filterSalesByBranch,
+  filterSalesByPeriod,
+  formatINRAxis,
+  formatINRCompact,
+  formatPercent,
+  formatRangeLabel,
+  getPresetRange,
+  getQualifyingSales,
+  getReferenceDate,
+  validateDateRange
+} from '@/lib/analytics'
 
-const AGE_BUCKETS: Array<'0-30 Days' | '31-60 Days' | '61-90 Days' | '>90 Days'> = [
-  '0-30 Days',
-  '31-60 Days',
-  '61-90 Days',
-  '>90 Days'
-]
+import { AgeingAnalyticsCard } from './AgeingAnalyticsCard'
+import { BranchSalesCard } from './BranchSalesCard'
+import { CustomerDetailSheet } from './CustomerDetailSheet'
+import { CustomerSalesTable } from './CustomerSalesTable'
+import { DashboardFilters } from './DashboardFilters'
 
 const trendChartConfig = {
   amount: {
@@ -45,390 +52,302 @@ const trendChartConfig = {
   }
 } satisfies ChartConfig
 
-const branchChartConfig = {
-  sales: { label: 'Sales' },
-  'branch-1': { label: 'Branch 1 (Hyderabad)', color: 'var(--chart-1)' },
-  'branch-2': { label: 'Branch 2 (Bengaluru)', color: 'var(--chart-2)' },
-  'branch-3': { label: 'Branch 3 (Kolkata)', color: 'var(--chart-3)' },
-  'branch-4': { label: 'Branch 4 (Others)', color: 'var(--chart-4)' }
-} satisfies ChartConfig
-
-const ageingChartConfig = {
-  amount: {
-    label: 'Outstanding',
-    color: 'var(--chart-4)'
-  }
-} satisfies ChartConfig
-
 export function DashboardView() {
+  // Derive qualifying sales once (excludes non-binding Quotations & guards duplicates)
+  const qualifyingSales = useMemo(() => getQualifyingSales(SALES_SEED), [])
+  const referenceDate = useMemo(() => getReferenceDate(qualifyingSales), [qualifyingSales])
+  const defaultRange = useMemo(() => getPresetRange('last_30', referenceDate), [referenceDate])
+
   const [branchFilter, setBranchFilter] = useState<'all' | BranchSlug>('all')
-  const [rangeDays, setRangeDays] = useState<'7' | '14' | '30'>('30')
-  const [search, setSearch] = useState('')
+  const [datePreset, setDatePreset] = useState<DatePreset>('last_30')
+  const [customFrom, setCustomFrom] = useState(defaultRange.from)
+  const [customTo, setCustomTo] = useState(defaultRange.to)
+  const [selectedAgeingBucket, setSelectedAgeingBucket] = useState<AgeingBucket | null>(null)
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerSummaryRow | null>(null)
 
-  const filteredSales = useMemo(() => {
-    const endDate = new Date('2026-10-24')
-    const cutoff = new Date(endDate)
+  const dateValidation = useMemo(() => {
+    if (datePreset !== 'custom') return { valid: true as const }
 
-    cutoff.setDate(cutoff.getDate() - Number(rangeDays))
-    const cutoffIso = cutoff.toISOString().slice(0, 10)
+    return validateDateRange(customFrom, customTo, referenceDate)
+  }, [datePreset, customFrom, customTo, referenceDate])
 
-    return SALES_SEED.filter(
-      item => item.type !== 'Quotation' && (branchFilter === 'all' || item.branch === branchFilter) && item.date >= cutoffIso
-    )
-  }, [branchFilter, rangeDays])
+  const activeRange = useMemo(() => {
+    if (datePreset === 'custom') {
+      return { from: customFrom, to: customTo }
+    }
 
-  const totals = useMemo(() => {
-    const totalSales = filteredSales.reduce((acc, s) => acc + s.amount, 0)
-    const totalOutstanding = filteredSales.reduce((acc, s) => acc + s.outstanding, 0)
-    const totalOverdue = filteredSales.reduce((acc, s) => acc + s.overdue, 0)
-    const uniqueCustomers = new Set(filteredSales.map(s => s.customer)).size
+    return getPresetRange(datePreset, referenceDate)
+  }, [datePreset, customFrom, customTo, referenceDate])
 
-    return { totalSales, totalOutstanding, totalOverdue, uniqueCustomers, orders: filteredSales.length }
-  }, [filteredSales])
-
-  const trendData = useMemo(() => {
-    const byDate = new Map<string, number>()
-
-    filteredSales.forEach(item => {
-      byDate.set(item.date, (byDate.get(item.date) ?? 0) + item.amount)
-    })
-
-    return Array.from(byDate.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, amount]) => ({
-        date: new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
-        amount
-      }))
-  }, [filteredSales])
-
-  const branchData = useMemo(
-    () =>
-      BRANCHES.map(b => ({
-        slug: b.slug,
-        name: b.city,
-        sales: SALES_SEED.filter(s => s.type !== 'Quotation' && s.branch === b.slug).reduce((acc, s) => acc + s.amount, 0),
-        fill: BRANCH_COLORS[b.slug]
-      })),
-    []
+  const periodLabel = useMemo(
+    () => (dateValidation.valid ? formatRangeLabel(activeRange.from, activeRange.to) : 'Invalid range'),
+    [dateValidation.valid, activeRange]
   )
 
-  const branchTotal = useMemo(() => branchData.reduce((acc, b) => acc + b.sales, 0), [branchData])
+  // Period-filtered records feed Branch-Wise Sales so branch shares reflect the selected reporting window.
+  const periodSales = useMemo(() => {
+    if (!dateValidation.valid) return []
+
+    return filterSalesByPeriod(qualifyingSales, activeRange)
+  }, [qualifyingSales, activeRange, dateValidation.valid])
+
+  // Fully filtered records (period + branch) feed KPIs, trend, ageing, and customer summary table.
+  const filteredSales = useMemo(
+    () => filterSalesByBranch(periodSales, branchFilter),
+    [periodSales, branchFilter]
+  )
+
+  const metrics = useMemo(() => computeDashboardMetrics(filteredSales), [filteredSales])
+  const trendData = useMemo(() => computeTrendSeries(filteredSales), [filteredSales])
+  const branchBreakdown = useMemo(() => computeBranchBreakdown(periodSales), [periodSales])
+
+  const periodTotalSales = useMemo(
+    () => periodSales.reduce((acc, s) => acc + s.amount, 0),
+    [periodSales]
+  )
 
   const ageingData = useMemo(
-    () =>
-      AGE_BUCKETS.map((bucket, idx) => ({
-        bucket,
-        amount: filteredSales.filter(s => s.ageBucket === bucket).reduce((acc, s) => acc + s.outstanding, 0),
-        fill: ['var(--chart-2)', 'var(--chart-1)', 'var(--chart-4)', 'var(--destructive)'][idx]
-      })),
-    [filteredSales]
+    () => computeAgeingBreakdown(filteredSales, referenceDate),
+    [filteredSales, referenceDate]
   )
 
-  const customerRows = useMemo(() => {
-    const grouped = new Map<
-      string,
-      {
-        customer: string
-        branch: BranchSlug
-        orders: number
-        sales: number
-        outstanding: number
-        overdue: number
-        lastDate: string
+  const customerRows = useMemo(
+    () => buildCustomerSummaries(filteredSales, CUSTOMERS_SEED, referenceDate),
+    [filteredSales, referenceDate]
+  )
+
+  const hasActiveFilters =
+    branchFilter !== 'all' || datePreset !== 'last_30' || selectedAgeingBucket !== null
+
+  const handleDatePresetChange = useCallback(
+    (preset: DatePreset) => {
+      setDatePreset(preset)
+
+      if (preset !== 'custom') {
+        const range = getPresetRange(preset, referenceDate)
+
+        setCustomFrom(range.from)
+        setCustomTo(range.to)
       }
-    >()
+    },
+    [referenceDate]
+  )
 
-    filteredSales.forEach(item => {
-      const prev = grouped.get(item.customer)
+  const handleReset = useCallback(() => {
+    setBranchFilter('all')
+    setDatePreset('last_30')
+    setCustomFrom(defaultRange.from)
+    setCustomTo(defaultRange.to)
+    setSelectedAgeingBucket(null)
+    setSelectedCustomer(null)
+  }, [defaultRange])
 
-      if (!prev) {
-        grouped.set(item.customer, {
-          customer: item.customer,
-          branch: item.branch,
-          orders: 1,
-          sales: item.amount,
-          outstanding: item.outstanding,
-          overdue: item.overdue,
-          lastDate: item.date
-        })
-      } else {
-        prev.orders += 1
-        prev.sales += item.amount
-        prev.outstanding += item.outstanding
-        prev.overdue += item.overdue
-        if (item.date > prev.lastDate) prev.lastDate = item.date
-      }
-    })
+  const handleFilterCustomersByBucket = useCallback((bucket: AgeingBucket) => {
+    setSelectedAgeingBucket(bucket)
+    const el = document.getElementById('customer-sales-table')
 
-    const q = search.trim().toLowerCase()
-
-    return Array.from(grouped.values())
-      .filter(row => !q || row.customer.toLowerCase().includes(q) || BRANCH_MAP[row.branch].city.toLowerCase().includes(q))
-      .sort((a, b) => b.sales - a.sales)
-  }, [filteredSales, search])
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [])
 
   return (
-    <div className='flex flex-col gap-6'>
-      <div className='flex flex-wrap items-end justify-between gap-4'>
-        <div className='flex flex-col gap-1'>
-          <h1 className='text-foreground text-2xl font-semibold tracking-tight'>Dashboard</h1>
-          <p className='text-muted-foreground text-sm'>
-            Multi-branch sales, orders, collections, and outstanding overview for Windseal CRM.
-          </p>
-        </div>
+    <div className='flex w-full min-w-0 flex-col gap-6'>
+      <DashboardFilters
+        branchFilter={branchFilter}
+        onBranchChange={setBranchFilter}
+        datePreset={datePreset}
+        onDatePresetChange={handleDatePresetChange}
+        customFrom={customFrom}
+        customTo={customTo}
+        onCustomFromChange={setCustomFrom}
+        onCustomToChange={setCustomTo}
+        activeRange={activeRange}
+        maxDate={referenceDate}
+        dateError={dateValidation.error}
+        hasActiveFilters={hasActiveFilters}
+        onReset={handleReset}
+      />
 
-        <div className='flex flex-wrap items-center gap-2'>
-          <Select value={branchFilter} onValueChange={v => v && setBranchFilter(v as 'all' | BranchSlug)}>
-            <SelectTrigger className='bg-card w-44'>
-              <SelectValue placeholder='All Branches' />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value='all'>All Branches</SelectItem>
-                {BRANCHES.map(b => (
-                  <SelectItem key={b.slug} value={b.slug}>
-                    {b.label} ({b.city})
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-
-          <Select value={rangeDays} onValueChange={v => v && setRangeDays(v as '7' | '14' | '30')}>
-            <SelectTrigger className='bg-card w-36'>
-              <SelectValue placeholder='Last 30 Days' />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value='7'>Last 7 Days</SelectItem>
-                <SelectItem value='14'>Last 14 Days</SelectItem>
-                <SelectItem value='30'>Last 30 Days</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-
-          <Button
-            variant='outline'
-            className='bg-card'
-            onClick={() => {
-              setBranchFilter('all')
-              setRangeDays('30')
-              setSearch('')
-            }}
-          >
-            <RefreshCwIcon data-icon='inline-start' />
-            Reset
-          </Button>
-        </div>
-      </div>
-
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'>
+      {/* KPI Summary Grid */}
+      <section aria-label='Key financial metrics' className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'>
         <KpiCard
           icon={<IndianRupeeIcon className='size-4' />}
           title='Total Sales'
-          value={formatINR(totals.totalSales)}
-          subtitle='Invoice & order value'
+          value={formatINR(metrics.totalSales)}
+          compactValue={metrics.totalSales >= 100_000 ? formatINRCompact(metrics.totalSales) : undefined}
+          tooltip='Total value of qualifying Sales, Invoices, and Payments within the selected reporting period and branch filter. Quotations are excluded.'
+          progressValue={metrics.collectionRate}
+          progressToneClassName='bg-chart-2'
+          subtitle={`${formatPercent(metrics.collectionRate, 1)} collected`}
           toneClassName='bg-chart-1/12 text-chart-1'
         />
         <KpiCard
           icon={<ShoppingBagIcon className='size-4' />}
           title='Total Orders'
-          value={String(totals.orders)}
-          subtitle='Sales, invoices & payments'
+          value={String(metrics.orders)}
+          tooltip='Count of qualifying sales, invoice, and payment transactions within the selected reporting period. Quotations are excluded.'
+          subtitle={
+            metrics.orders > 0
+              ? `Avg. ${formatINR(metrics.avgOrderValue)} / order`
+              : 'No qualifying orders'
+          }
           toneClassName='bg-chart-2/12 text-chart-2'
         />
         <KpiCard
           icon={<UsersIcon className='size-4' />}
-          title='Customers'
-          value={String(totals.uniqueCustomers)}
-          subtitle='Active in selected range'
+          title='Total Customers'
+          value={String(metrics.uniqueCustomers)}
+          tooltip='Number of unique customer accounts with at least one qualifying transaction in the selected reporting period and branch.'
+          subtitle={branchFilter === 'all' ? 'Across all 4 branches' : 'In selected branch'}
           toneClassName='bg-chart-3/12 text-chart-3'
         />
         <KpiCard
           icon={<WalletIcon className='size-4' />}
           title='Total Outstanding'
-          value={formatINR(totals.totalOutstanding)}
-          subtitle='Open receivables'
+          value={formatINR(metrics.totalOutstanding)}
+          compactValue={metrics.totalOutstanding >= 100_000 ? formatINRCompact(metrics.totalOutstanding) : undefined}
+          tooltip='Total unpaid invoice balance across qualifying records in the selected period and branch filter.'
+          progressValue={metrics.outstandingShare}
+          progressToneClassName='bg-chart-4'
+          subtitle={`${formatPercent(metrics.outstandingShare, 1)} of total sales`}
+          highlight={metrics.totalOutstanding > 0 ? 'warning' : 'default'}
           toneClassName='bg-chart-4/12 text-chart-4'
         />
         <KpiCard
           icon={<AlertCircleIcon className='size-4' />}
-          title='Overdue'
-          value={formatINR(totals.totalOverdue)}
-          subtitle='Needs follow-up'
+          title='Overdue Amount'
+          value={formatINR(metrics.totalOverdue)}
+          compactValue={metrics.totalOverdue >= 100_000 ? formatINRCompact(metrics.totalOverdue) : undefined}
+          tooltip='Portion of outstanding balance that is past its applicable due date and requires immediate follow-up.'
+          progressValue={metrics.overdueShareOfOutstanding}
+          progressToneClassName='bg-destructive'
+          subtitle={
+            metrics.totalOutstanding > 0
+              ? `${formatPercent(metrics.overdueShareOfOutstanding, 1)} of outstanding`
+              : 'No overdue balance'
+          }
+          highlight={metrics.totalOverdue > 0 ? 'danger' : 'default'}
           toneClassName='bg-destructive/12 text-destructive'
+        />
+      </section>
+
+      {/* Sales Trend & Branch-Wise Sales */}
+      <div className='grid min-w-0 gap-6 lg:grid-cols-3'>
+        <Card className='flex min-w-0 flex-col overflow-hidden border shadow-xs lg:col-span-2'>
+          <CardHeader className='flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between'>
+            <div className='flex flex-col gap-1'>
+              <CardTitle className='text-base font-semibold'>Sales Trend</CardTitle>
+              <CardDescription>Daily billed sales value across {periodLabel}</CardDescription>
+            </div>
+            {metrics.orders > 0 && (
+              <Badge variant='secondary' className='w-fit gap-1 rounded-md font-medium tabular-nums'>
+                <TrendingUpIcon className='size-3' aria-hidden='true' />
+                <span>{formatINR(metrics.totalSales)} total</span>
+              </Badge>
+            )}
+          </CardHeader>
+          <CardContent className='flex flex-1 flex-col justify-center'>
+            {trendData.length > 0 ? (
+              <ChartContainer config={trendChartConfig} className='aspect-auto h-68 w-full min-w-0'>
+                <BarChart data={trendData} margin={{ left: 4, right: 12, top: 24, bottom: 4 }}>
+                  <CartesianGrid vertical={false} strokeDasharray='3 3' />
+                  <XAxis dataKey='date' tickLine={false} axisLine={false} tick={{ fontSize: 12 }} />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={false}
+                    width={60}
+                    tickFormatter={val => formatINRAxis(Number(val))}
+                  />
+                  <ChartTooltip
+                    cursor={{ fill: 'var(--muted)', opacity: 0.4 }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null
+
+                      const pt = payload[0].payload as TrendPoint
+
+                      return (
+                        <div className='bg-popover text-popover-foreground border-border min-w-44 rounded-lg border p-2.5 text-xs shadow-md'>
+                          <div className='mb-1.5 font-semibold'>{pt.fullDate}</div>
+                          <div className='flex flex-col gap-1 tabular-nums'>
+                            <div className='flex justify-between gap-4'>
+                              <span className='text-muted-foreground'>Sales</span>
+                              <span className='font-semibold'>{formatINR(pt.amount)}</span>
+                            </div>
+                            <div className='flex justify-between gap-4'>
+                              <span className='text-muted-foreground'>Orders</span>
+                              <span className='font-medium'>{pt.orders}</span>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    }}
+                  />
+                  <Bar
+                    dataKey='amount'
+                    fill='var(--color-amount)'
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={42}
+                    isAnimationActive={false}
+                  >
+                    <LabelList
+                      dataKey='amount'
+                      position='top'
+                      formatter={(val: unknown) => formatINRCompact(Number(val))}
+                      className='fill-muted-foreground hidden text-[10px] font-medium sm:block'
+                    />
+                  </Bar>
+                </BarChart>
+              </ChartContainer>
+            ) : (
+              <div className='text-muted-foreground flex flex-col items-center justify-center gap-2 py-16 text-center'>
+                <TrendingUpIcon className='size-8 opacity-40' aria-hidden='true' />
+                <p className='text-sm font-medium'>No sales activity in this reporting window</p>
+                <p className='max-w-xs text-xs'>
+                  {dateValidation.error ?? 'Choose a different date range or reset filters to view daily trends.'}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <BranchSalesCard
+          data={branchBreakdown}
+          totalSales={periodTotalSales}
+          selectedBranch={branchFilter}
+          onSelectBranch={setBranchFilter}
+          periodLabel={periodLabel}
         />
       </div>
 
-      <div className='grid gap-6 lg:grid-cols-3'>
-        <Card className='lg:col-span-2'>
-          <CardHeader>
-            <CardTitle>Sales Trend</CardTitle>
-            <CardDescription>Daily billed sales value across the selected date window</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ChartContainer config={trendChartConfig} className='h-64 w-full'>
-              <BarChart data={trendData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
-                <CartesianGrid vertical={false} strokeDasharray='3 3' />
-                <XAxis dataKey='date' tickLine={false} axisLine={false} />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  width={54}
-                  tickFormatter={val => `₹${(Number(val) / 100000).toFixed(1)}L`}
-                />
-                <ChartTooltip content={<ChartTooltipContent formatter={value => formatINR(Number(value))} />} />
-                <Bar dataKey='amount' fill='var(--color-amount)' radius={[6, 6, 0, 0]} maxBarSize={38} />
-              </BarChart>
-            </ChartContainer>
-          </CardContent>
-        </Card>
+      {/* Outstanding Ageing Analytics */}
+      <AgeingAnalyticsCard
+        data={ageingData}
+        totalOutstanding={metrics.totalOutstanding}
+        selectedBucket={selectedAgeingBucket}
+        onSelectBucket={setSelectedAgeingBucket}
+        onFilterCustomersByBucket={handleFilterCustomersByBucket}
+        asOfDate={referenceDate}
+      />
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Branch Wise Sales</CardTitle>
-            <CardDescription>Revenue share across Branches 1–4</CardDescription>
-          </CardHeader>
-          <CardContent className='flex flex-col gap-4'>
-            <ChartContainer config={branchChartConfig} className='mx-auto h-48 w-full'>
-              <PieChart>
-                <ChartTooltip content={<ChartTooltipContent formatter={value => formatINR(Number(value))} />} />
-                <Pie data={branchData} dataKey='sales' nameKey='name' innerRadius={56} outerRadius={78} paddingAngle={2}>
-                  <Label
-                    content={({ viewBox }) => {
-                      if (viewBox && 'cx' in viewBox && 'cy' in viewBox) {
-                        return (
-                          <text x={viewBox.cx} y={viewBox.cy} textAnchor='middle' dominantBaseline='middle'>
-                            <tspan x={viewBox.cx} y={(viewBox.cy || 0) - 8} className='fill-foreground text-base font-semibold'>
-                              {formatLakhs(branchTotal)}
-                            </tspan>
-                            <tspan x={viewBox.cx} y={(viewBox.cy || 0) + 12} className='fill-muted-foreground text-xs'>
-                              Total Sales
-                            </tspan>
-                          </text>
-                        )
-                      }
-                    }}
-                  />
-                </Pie>
-              </PieChart>
-            </ChartContainer>
-            <div className='grid grid-cols-2 gap-2 text-xs'>
-              {branchData.map(b => (
-                <div key={b.slug} className='flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5'>
-                  <span className='flex items-center gap-1.5 truncate'>
-                    <span className='size-2.5 shrink-0 rounded-full' style={{ backgroundColor: b.fill }} />
-                    <span className='truncate'>{b.name}</span>
-                  </span>
-                  <span className='font-medium tabular-nums'>
-                    {Math.round((b.sales * 100) / (branchTotal || 1))}%
-                  </span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Customer Wise Sales & Outstanding Table */}
+      <CustomerSalesTable
+        rows={customerRows}
+        branchFilter={branchFilter}
+        onBranchChange={setBranchFilter}
+        ageingFilter={selectedAgeingBucket}
+        onClearAgeingFilter={() => setSelectedAgeingBucket(null)}
+        onSelectCustomer={setSelectedCustomer}
+        exportDateIso={referenceDate}
+        periodLabel={periodLabel}
+      />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Outstanding Ageing</CardTitle>
-          <CardDescription>Open receivable balances grouped by ageing bucket</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ChartContainer config={ageingChartConfig} className='h-56 w-full'>
-            <BarChart data={ageingData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
-              <CartesianGrid vertical={false} strokeDasharray='3 3' />
-              <XAxis dataKey='bucket' tickLine={false} axisLine={false} />
-              <YAxis
-                tickLine={false}
-                axisLine={false}
-                width={54}
-                tickFormatter={val => `₹${(Number(val) / 100000).toFixed(1)}L`}
-              />
-              <ChartTooltip content={<ChartTooltipContent formatter={value => formatINR(Number(value))} />} />
-              <Bar dataKey='amount' radius={[6, 6, 0, 0]} maxBarSize={64}>
-                {ageingData.map(item => (
-                  <Cell key={item.bucket} fill={item.fill} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ChartContainer>
-        </CardContent>
-      </Card>
-
-      <Card className='gap-4'>
-        <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3 space-y-0'>
-          <div className='flex flex-col gap-1'>
-            <CardTitle>Customer Wise Sales &amp; Outstanding</CardTitle>
-            <CardDescription>Summary of billed revenue and open balances by customer</CardDescription>
-          </div>
-          <div className='flex flex-wrap items-center gap-2'>
-            <div className='relative'>
-              <SearchIcon className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
-              <Input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder='Search customer...'
-                className='w-56 pl-8'
-              />
-            </div>
-            <CsvExportButton
-              filename='windseal-dashboard-customers.csv'
-              headers={['Customer', 'Branch', 'Orders', 'Total Sales', 'Outstanding', 'Overdue', 'Last Invoice']}
-              rows={customerRows.map(r => [
-                r.customer,
-                BRANCH_MAP[r.branch].city,
-                r.orders,
-                r.sales,
-                r.outstanding,
-                r.overdue,
-                formatDate(r.lastDate)
-              ])}
-            />
-          </div>
-        </CardHeader>
-        <CardContent className='px-0'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className='pl-6'>Customer</TableHead>
-                <TableHead>Branch</TableHead>
-                <TableHead className='text-right'>Orders</TableHead>
-                <TableHead className='text-right'>Total Sales</TableHead>
-                <TableHead className='text-right'>Outstanding</TableHead>
-                <TableHead className='text-right'>Overdue</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className='pr-6'>Last Invoice</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {customerRows.length ? (
-                customerRows.map(row => (
-                  <TableRow key={row.customer}>
-                    <TableCell className='pl-6 font-medium'>{row.customer}</TableCell>
-                    <TableCell>{BRANCH_MAP[row.branch].city}</TableCell>
-                    <TableCell className='text-right tabular-nums'>{row.orders}</TableCell>
-                    <TableCell className='text-right font-medium tabular-nums'>{formatINR(row.sales)}</TableCell>
-                    <TableCell className='text-right tabular-nums'>{formatINR(row.outstanding)}</TableCell>
-                    <TableCell className='text-right tabular-nums'>{formatINR(row.overdue)}</TableCell>
-                    <TableCell>
-                      <StatusBadge value={row.overdue > 0 ? 'Overdue' : row.outstanding > 0 ? 'Partially Paid' : 'Paid'} />
-                    </TableCell>
-                    <TableCell className='pr-6 text-muted-foreground'>{formatDate(row.lastDate)}</TableCell>
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={8} className='text-muted-foreground h-24 text-center'>
-                    No matching customers found.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+      {/* Customer Detail Drawer */}
+      <CustomerDetailSheet
+        customer={selectedCustomer}
+        onClose={() => setSelectedCustomer(null)}
+        periodLabel={periodLabel}
+      />
     </div>
   )
 }
